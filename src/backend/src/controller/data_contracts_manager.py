@@ -136,6 +136,7 @@ from src.utils.odcs_quality_operators import (
     implementation_page_text, implementation_text, odcs_implementation, odcs_quality_check,
     operator_columns, tags_text,
 )
+from src.utils.quality_rule_model import is_library, quality_rule_columns, suggestion_metric
 from src.utils.schema_editor_fields import keep_unsent_fields
 from src.utils.property_custom_properties import SCHEMA_PROPERTY_ORDER
 from src.utils.property_custom_properties import (
@@ -1318,13 +1319,16 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
     def build_odcs_from_db(
         self, db_obj: DataContractDb, db_session=None, for_export: bool = False, *,
-        all_relationship_ids: bool = False,
+        all_relationship_ids: bool = False, rule_origins: bool = False,
     ) -> Dict[str, Any]:
         """The contract as an ODCS document. ``for_export`` leaves out the stored
         options ODCS v3.1 doesn't define (``timezone`` on a date, ``customFormat``);
         the update path reads the stored values with it off, so a save keeps them.
         ``all_relationship_ids``: write a relationship's ``id`` whatever the ODCS
         version (for an editor save, which completes its payload from this document).
+        ``rule_origins``: write each quality check as stored (its metric, legacy rule
+        name, arguments and Ontos ``origin``, whatever the version; for an editor
+        save, so recreated checks keep them).
 
         Version-aware: only fields valid for the contract's apiVersion are written, so a
         v3.0.x/v3.1.0 contract round-trips without v3.2.0-only constructs (context,
@@ -1606,7 +1610,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             if property_quality_checks:
                                 quality = []
                                 for check in property_quality_checks:
-                                    quality_dict = odcs_quality_check(check, api_version)
+                                    quality_dict = odcs_quality_check(check, api_version, stored=rule_origins)
                                     quality.append(quality_dict)
                                 prop_dict['quality'] = quality
 
@@ -1639,7 +1643,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         # Property-level checks have property_id set and are exported with their properties
                         if check.property_id is not None:
                             continue
-                        quality_dict = odcs_quality_check(check, api_version)
+                        quality_dict = odcs_quality_check(check, api_version, stored=rule_origins)
                         quality.append(quality_dict)
                     schema_dict['quality'] = quality
 
@@ -2593,18 +2597,19 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             type=rule_dict.get('type', 'library'),
             unit=rule_dict.get('unit'),
             tags=tags_text(rule_dict.get('tags')),
-            # ODCS v3.1.0 library rules name it `metric` (`rule` is the older name)
-            rule=rule_dict.get('rule') or rule_dict.get('metric'),
             query=rule_dict.get('query'),
             engine=rule_dict.get('engine'),
             implementation=implementation_text(rule_dict.get('implementation')),
+            **quality_rule_columns(rule_dict),
             **operator_columns(rule_dict),
         )
 
     def _create_quality_checks(self, db, contract_id: str, quality_rules: List,
-                               previous: Optional[Dict[str, str]] = None):
+                               previous: Optional[Dict[str, str]] = None,
+                               targeted: bool = False,
+                               reusable_ids: Optional[Dict[str, tuple]] = None):
         """
-        Create object-level quality checks for a contract.
+        Create quality checks for a contract from its ``qualityRules``.
 
         Args:
             db: Database session
@@ -2613,15 +2618,46 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             previous: name (or a row key for an unnamed check) -> stored
                 implementation of the checks being replaced; a rule sending back
                 the implementation the API showed keeps it
+            targeted: the rules name their ``schema_object`` and ``property`` (a
+                list read from the API): each goes on its target. Otherwise (and
+                for a rule whose target isn't found) on the first schema object.
+            reusable_ids: id -> (object name, column name, object id, property id) of
+                the checks being replaced; a rule sending back its ``check_id`` keeps
+                it, and its row's table and column when it names the same ones
         """
-        # Get the first schema object to attach quality checks to
+        schema_objects = (db.query(SchemaObjectDb).filter(SchemaObjectDb.contract_id == contract_id)
+                          .order_by(SchemaObjectDb.id).all()) if targeted else []
+        # Get the first schema object to attach untargeted quality checks to
         schema_obj = db.query(SchemaObjectDb).filter(SchemaObjectDb.contract_id == contract_id).first()
         if not schema_obj:
             logger.warning(f"No schema objects found for contract {contract_id}, skipping quality checks")
             return
+        by_name = {}
+        for obj in schema_objects:
+            by_name.setdefault(obj.name, obj)
 
         for rule_data in quality_rules:
-            check = self._build_quality_check_db(rule_data, object_id=schema_obj.id)
+            rule_dict = rule_data if isinstance(rule_data, dict) else rule_data.model_dump()
+            object_id, property_id = schema_obj.id, None
+            reused = (reusable_ids or {}).pop(rule_dict.get('check_id'), None) if rule_dict.get('check_id') else None
+            if targeted and reused and reused[:2] == (rule_dict.get('schema_object'), rule_dict.get('property')):
+                # back on the same table and column (the same row, also for a nested column)
+                object_id, property_id = reused[2], reused[3]
+            elif targeted and rule_dict.get('schema_object') in by_name:
+                target = by_name[rule_dict['schema_object']]
+                object_id = target.id
+                if rule_dict.get('property'):
+                    # a top-level column before a nested one of the same name
+                    candidates = sorted((p for p in target.properties if p.name == rule_dict['property']),
+                                        key=lambda p: (p.parent_property_id is not None, p.id))
+                    if candidates:
+                        property_id = candidates[0].id
+                    else:
+                        logger.warning("Quality rule column %s not found on %s; stored on the table",
+                                       rule_dict.get('property'), target.name)
+            check = self._build_quality_check_db(rule_data, object_id=object_id, property_id=property_id)
+            if reused:
+                check.id = rule_dict['check_id']
             stored = (previous or {}).get(check.name) if check.name else None
             name_stored = stored
             sent = rule_data.get('implementation') if isinstance(rule_data, dict) else getattr(
@@ -3172,10 +3208,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 scheduler=rule_data.get('scheduler'),
                 unit=rule_data.get('unit'),
                 tags=tags_text(rule_data.get('tags')),
-                rule=rule_data.get('rule') or rule_data.get('metric'),
                 query=rule_data.get('query'),
                 engine=rule_data.get('engine'),
                 implementation=implementation_text(rule_data.get('implementation')),
+                **quality_rule_columns(rule_data),
                 **operator_columns(rule_data),
             )
             db.add(quality_rule_db)
@@ -3564,7 +3600,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 # save leaves out is taken from here (utils/schema_editor_fields)
                 stored_objects = {
                     o['name']: o for o in self.build_odcs_from_db(
-                        db_obj, db, all_relationship_ids=True).get('schema', [])
+                        db_obj, db, all_relationship_ids=True, rule_origins=True).get('schema', [])
                 } if existing_schemas else {}
 
                 for s in schema_data:
@@ -3662,17 +3698,33 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 ).all()
                 
                 if schema_objects:
-                    # Replace only OBJECT-level checks (property_id IS NULL).
-                    # Property-level (column) checks are owned by the schema
-                    # recreation path above; deleting them here would drop the
-                    # column rules that were just persisted from the same save.
+                    # A list read from the API names each rule's target
+                    # (`schema_object`, `property`): it is the contract's whole
+                    # list, object- and column-level, and each rule goes back on
+                    # its target with its row id. Any other list replaces only the
+                    # OBJECT-level checks (property_id IS NULL): column checks are
+                    # then owned by the schema recreation path above, and deleting
+                    # them here would drop the column rules just persisted from
+                    # the same save.
+                    rules = [r if isinstance(r, dict) else r.model_dump() for r in data_dict['qualityRules']]
+                    # An empty list (the page deleted its last rule) clears them all.
+                    targeted = (data_dict.get('schema') is None and data_dict.get('contract_schema') is None
+                                and (not rules or any(r.get('schema_object') or r.get('property') for r in rules)))
                     previous: Dict[str, str] = {}
+                    replaced_ids: Dict[str, tuple] = {}
+                    property_names = {p.id: p.name for p in db.query(SchemaPropertyDb.id, SchemaPropertyDb.name)
+                                      .join(SchemaObjectDb, SchemaPropertyDb.object_id == SchemaObjectDb.id)
+                                      .filter(SchemaObjectDb.contract_id == contract_id)} if targeted else {}
                     for schema_obj in schema_objects:
                         replaced = db.query(DataQualityCheckDb).filter(
                             DataQualityCheckDb.object_id == schema_obj.id,
-                            DataQualityCheckDb.property_id.is_(None),
                         )
+                        if not targeted:
+                            replaced = replaced.filter(DataQualityCheckDb.property_id.is_(None))
                         for check in replaced:
+                            # where it was: kept when the rule comes back to the same names
+                            replaced_ids[check.id] = (schema_obj.name, property_names.get(check.property_id),
+                                                      check.object_id, check.property_id)
                             if check.implementation is not None:
                                 # unnamed (or same-named) checks under their row id:
                                 # matched by the implementation they show
@@ -3681,10 +3733,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                                 previous[key] = check.implementation
                         replaced.delete()
 
-                    # Add new object-level quality rules
-                    if data_dict['qualityRules']:
+                    if rules:
                         self._create_quality_checks(
-                            db, contract_id, data_dict['qualityRules'], previous=previous)
+                            db, contract_id, rules, previous=previous,
+                            targeted=targeted, reusable_ids=replaced_ids)
             
             # Handle team members if provided (v3.1.0: team can be object with members or deprecated array)
             if data_dict.get('team') is not None:
@@ -5900,6 +5952,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 unit=suggestion.unit,
                 tags=suggestion.tags,
                 rule=suggestion.rule,
+                # DQX names a suggestion after its check function (is_not_null ...)
+                # and puts an expression in `rule`: either may name the metric
+                metric=suggestion_metric(suggestion) if is_library(suggestion.type) else None,
+                origin='suggestion',
                 query=suggestion.query,
                 engine=suggestion.engine,
                 implementation=suggestion.implementation,
@@ -6469,11 +6525,94 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         return new_contract
 
     @staticmethod
+    def _contract_quality_checks(db, contract_id: str):
+        """A contract's quality checks with their target: (check, schema object
+        name, property name or None, property ``required`` or None)."""
+        from src.db_models.data_contracts import DataQualityCheckDb
+        return (
+            db.query(DataQualityCheckDb, SchemaObjectDb.name, SchemaPropertyDb.name,
+                     SchemaPropertyDb.required)
+            .join(SchemaObjectDb, DataQualityCheckDb.object_id == SchemaObjectDb.id)
+            .outerjoin(SchemaPropertyDb, DataQualityCheckDb.property_id == SchemaPropertyDb.id)
+            .filter(SchemaObjectDb.contract_id == contract_id)
+            .order_by(SchemaObjectDb.name, DataQualityCheckDb.property_id.isnot(None),
+                      SchemaPropertyDb.name, DataQualityCheckDb.name, DataQualityCheckDb.id)
+            .all()
+        )
+
+    @staticmethod
+    def _quality_rule_api(check, object_name: Optional[str], property_name: Optional[str]) -> 'QualityRule':
+        """A stored check as the API's ``QualityRule``, with its origin, rule status
+        and fingerprint (#1101)."""
+        from src.models.data_contracts_api import QualityRule
+        from src.utils.quality_rule_model import (
+            DEFAULT_ORIGIN, arguments_value, is_library, rule_fingerprint, rule_status,
+        )
+        status = None
+        if is_library(check.type):
+            status = rule_status(check.metric, check.rule)
+        return QualityRule(
+            id=check.stable_id,
+            name=check.name,
+            description=check.description,
+            level=check.level,
+            dimension=check.dimension,
+            business_impact=check.business_impact,
+            severity=check.severity,
+            type=check.type,
+            method=check.method,
+            schedule=check.schedule,
+            scheduler=check.scheduler,
+            unit=check.unit,
+            tags=check.tags,
+            metric=check.metric,
+            arguments=arguments_value(check.arguments),
+            rule=check.rule,
+            query=check.query,
+            engine=check.engine,
+            # The string, or an object's JSON text, as the forms edit it
+            implementation=implementation_page_text(check.implementation),
+            must_be=check.must_be,
+            must_not_be=check.must_not_be,
+            must_be_gt=check.must_be_gt,
+            must_be_ge=check.must_be_ge,
+            must_be_lt=check.must_be_lt,
+            must_be_le=check.must_be_le,
+            must_be_between_min=check.must_be_between_min,
+            must_be_between_max=check.must_be_between_max,
+            must_not_between_min=check.must_not_between_min,
+            must_not_between_max=check.must_not_between_max,
+            origin=check.origin or DEFAULT_ORIGIN,
+            check_id=check.id,
+            fingerprint=rule_fingerprint(check, object_name, property_name),
+            rule_status=status,
+            schema_object=object_name,
+            property=property_name,
+        )
+
+    def quality_rule_validation(self, db, contract_id: str) -> Dict[str, Any]:
+        """Unknown rule names and conflicts between sources on a contract's quality
+        rules (#1101). The caller has checked the contract may be read."""
+        from dataclasses import asdict
+        from src.utils.quality_rule_model import RuleTarget, find_conflicts, unknown_rules
+
+        targets = [
+            RuleTarget(check=check, schema_object=object_name, property=property_name,
+                       property_required=required if property_name is not None else None)
+            for check, object_name, property_name, required in self._contract_quality_checks(db, contract_id)
+        ]
+        return {
+            'unknown_rules': [asdict(u) for u in unknown_rules(targets)],
+            'conflicts': [asdict(c) for c in find_conflicts(targets)],
+        }
+
+    @staticmethod
     def _rename_legacy_library_rules(db, contract_id: str, api_version: str) -> None:
         """Store a contract's v3.0.x library rule names (``nullCheck`` ...) as
         the metrics of ``api_version`` when it has them (v3.1.0 on)."""
         from src.db_models.data_contracts import DataQualityCheckDb, SchemaObjectDb
         from src.utils.odcs_quality_operators import uses_metric, library_metric
+        from src.utils.quality_rule_model import library_columns
 
         if not uses_metric(api_version):
             return
@@ -6487,8 +6626,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         )
         for check in checks:
             metric = library_metric(check.rule)
+            if check.metric and metric != check.metric:
+                continue  # its own metric says what it measures; the legacy name stays
             if metric != check.rule:
                 check.rule = metric
+            known, _ = library_columns(check.metric, check.rule)
+            if known and not check.metric:
+                check.metric = known
 
     def commit_personal_draft(
         self,
@@ -9079,43 +9223,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 ))
         
         # Quality rules -- direct query avoids loading all schema_objects + properties
-        quality_rules = []
-        from src.db_models.data_contracts import DataQualityCheckDb
-        checks = (
-            db.query(DataQualityCheckDb)
-            .join(SchemaObjectDb, DataQualityCheckDb.object_id == SchemaObjectDb.id)
-            .filter(SchemaObjectDb.contract_id == db_contract.id)
-            .all()
-        )
-        for check in checks:
-            quality_rules.append(QualityRule(
-                name=check.name,
-                description=check.description,
-                level=check.level,
-                dimension=check.dimension,
-                business_impact=check.business_impact,
-                severity=check.severity,
-                type=check.type,
-                method=check.method,
-                schedule=check.schedule,
-                scheduler=check.scheduler,
-                unit=check.unit,
-                tags=check.tags,
-                rule=check.rule,
-                query=check.query,
-                engine=check.engine,
-                # The string, or an object's JSON text, as the forms edit it
-                implementation=implementation_page_text(check.implementation),
-                must_be=check.must_be,
-                must_not_be=check.must_not_be,
-                must_be_gt=check.must_be_gt,
-                must_be_ge=check.must_be_ge,
-                must_be_lt=check.must_be_lt,
-                must_be_le=check.must_be_le,
-                must_be_between_min=check.must_be_between_min,
-                must_be_between_max=check.must_be_between_max
-            ))
-        
+        quality_rules = [
+            self._quality_rule_api(check, object_name, property_name)
+            for check, object_name, property_name, _ in self._contract_quality_checks(db, db_contract.id)
+        ]
+
         # Load tags for the contract
         tags = []
         try:

@@ -65,10 +65,33 @@ export function tagValueNotAllowedText(body: unknown): string | null {
   return String(i18n.t('errors:tagValueNotAllowed', { ...params, allowed, defaultValue: english }));
 }
 
+/** Codes of a quality rule refused on save (#1101), with their `errors:` keys. */
+export const QUALITY_RULE_ERROR_KEYS: Record<string, string> = {
+  quality_rule_origin_invalid: 'errors:qualityRuleOriginInvalid',
+  quality_rule_arguments_invalid: 'errors:qualityRuleArgumentsInvalid',
+};
+
 /**
- * An app-wide server error (an unexpected error, a missing user token) or a refused
- * tag value, in the user's language, or `null` for any other error.
+ * The text of a quality rule refused on save (an unknown origin, arguments that are
+ * not an object) in the user's language, or `null` for any other error.
+ */
+export function qualityRuleErrorText(body: unknown): string | null {
+  const error = parsed(body);
+  const detail = error && typeof error === 'object' ? error.detail : null;
+  const key = detail && typeof detail === 'object' ? QUALITY_RULE_ERROR_KEYS[detail.code] : undefined;
+  if (!key) return null;
+  const english = typeof detail.message === 'string' ? detail.message : '';
+  if (!i18n.isInitialized) return english || null;
+  const params = detail.params && typeof detail.params === 'object' ? detail.params : {};
+  const allowed = Array.isArray(params.allowed) ? params.allowed.join(', ') : '';
+  return String(i18n.t(key, { ...params, allowed, defaultValue: english }));
+}
+
+/**
+ * An app-wide server error (an unexpected error, a missing user token), a refused
+ * tag value or a refused quality rule, in the user's language, or `null` for any other error.
  */
 export function serverErrorText(body: unknown): string | null {
-  return internalErrorText(body) ?? userTokenRequiredText(body) ?? tagValueNotAllowedText(body);
+  return internalErrorText(body) ?? userTokenRequiredText(body) ?? tagValueNotAllowedText(body)
+    ?? qualityRuleErrorText(body);
 }

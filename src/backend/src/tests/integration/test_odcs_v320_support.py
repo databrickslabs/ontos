@@ -423,9 +423,9 @@ def test_the_v32_schema_refuses_a_legacy_rule_name_as_metric():
 
 
 def test_every_legacy_rule_name_maps_to_a_v32_metric():
-    assert set(LEGACY_LIBRARY_RULES) == {
-        "nullCheck", "nullCount", "duplicateCount", "validValues", "rowCount",
-    }
+    # the alias table of the quality rule model (#1101), which also has the
+    # names of the Ontos demo data and of DQX check functions
+    assert {"nullCheck", "nullCount", "duplicateCount", "validValues"} <= set(LEGACY_LIBRARY_RULES)
     assert set(LEGACY_LIBRARY_RULES.values()) <= set(ODCS_LIBRARY_METRICS)
     assert library_metric("nullCheck") == "nullValues"
     assert library_metric("NULLVALUES") == "nullValues"
@@ -442,14 +442,14 @@ def test_an_upgraded_v30_contract_exports_its_rules_as_v32_metrics(manager, db_s
     )
 
     odcs = manager.build_odcs_from_db(upgraded, db_session, for_export=True)
-    assert [q["metric"] for q in odcs["schema"][0]["quality"]] == [
-        "nullValues", "nullValues", "duplicateValues", "invalidValues", "rowCount",
-    ]
+    assert sorted(q["metric"] for q in odcs["schema"][0]["quality"]) == sorted(
+        LEGACY_LIBRARY_RULES.values())
     assert get_odcs_validation_errors(odcs, api_version="v3.2.0") == []
     # Stored as the metrics too; the source keeps its v3.0.x names
-    stored = {q.rule for q in db_session.query(DataQualityCheckDb).filter(
-        DataQualityCheckDb.object_id == upgraded.schema_objects[0].id)}
-    assert stored == {"nullValues", "duplicateValues", "invalidValues", "rowCount"}
+    upgraded_checks = db_session.query(DataQualityCheckDb).filter(
+        DataQualityCheckDb.object_id == upgraded.schema_objects[0].id).all()
+    assert {q.rule for q in upgraded_checks} == set(LEGACY_LIBRARY_RULES.values())
+    assert all(q.metric == q.rule for q in upgraded_checks)
     db_session.refresh(source)
     assert sorted(q.rule for q in source.schema_objects[0].quality_checks) == sorted(
         LEGACY_LIBRARY_RULES)

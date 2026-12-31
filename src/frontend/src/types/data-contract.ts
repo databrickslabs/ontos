@@ -260,6 +260,43 @@ export type SLARequirements = {
   dataFreshnessMinutes?: number
 }
 
+export const ODCS_QUALITY_METRICS = ['nullValues', 'missingValues', 'invalidValues', 'duplicateValues', 'rowCount'] as const
+export const QUALITY_RULE_ORIGINS = ['contract', 'ontology', 'suggestion', 'profiling'] as const
+export type QualityRuleOrigin = typeof QUALITY_RULE_ORIGINS[number]
+/** metric: an ODCS metric; alias: a legacy name with a metric; legacy: a known name without one; unknown */
+export type QualityRuleStatus = 'metric' | 'alias' | 'legacy' | 'unknown'
+
+/** `GET /api/data-contracts/{id}/quality-rules/validation` */
+export type QualityRuleUnknown = {
+  check_id: string | null
+  name: string | null
+  rule: string | null
+  status: 'unknown'
+  schema_object: string | null
+  property: string | null
+}
+export type QualityRuleConflictingCheck = {
+  check_id: string | null
+  name: string | null
+  origin: QualityRuleOrigin
+  severity: string | null
+  thresholds: { operators: Record<string, unknown>; unit: string }
+}
+export type QualityRuleConflict = {
+  kind: 'threshold' | 'required_nullable'
+  schema_object: string | null
+  property: string | null
+  metric: string | null
+  checks: QualityRuleConflictingCheck[]
+  /** The contract's rules (all tiers), used for gating */
+  winner_check_ids: string[]
+  contract_required: boolean | null
+}
+export type QualityRuleValidation = {
+  unknown_rules: QualityRuleUnknown[]
+  conflicts: QualityRuleConflict[]
+}
+
 // ODCS compliant quality rule (matches backend QualityRule model)
 export type QualityRule = {
   name?: string
@@ -267,6 +304,7 @@ export type QualityRule = {
   level?: string // 'contract', 'object', 'property'
   dimension?: string // 'accuracy', 'completeness', 'conformity', 'consistency', 'coverage', 'timeliness', 'uniqueness'
   businessImpact?: string // 'operational', 'regulatory'
+  business_impact?: string // as the API sends it
   severity?: string // 'info', 'warning', 'error'
   type?: string // 'text', 'library', 'sql', 'custom'
   method?: string
@@ -274,10 +312,23 @@ export type QualityRule = {
   scheduler?: string
   unit?: string
   tags?: string
+  /** ODCS v3.1.0+ library metric: nullValues, missingValues, invalidValues, duplicateValues, rowCount */
+  metric?: string | null
+  /** ODCS library arguments, e.g. `{ validValues: [...] }` or a reference table and column */
+  arguments?: Record<string, unknown> | null
+  /** Legacy free-text rule name (ODCS v3.0.x `rule`) */
   rule?: string
   query?: string
   engine?: string
   implementation?: string
+  /** Who produced the rule; set at creation, send back what was read */
+  origin?: QualityRuleOrigin | null
+  // Read-only, from the API
+  check_id?: string | null
+  fingerprint?: string | null
+  rule_status?: QualityRuleStatus | null
+  schema_object?: string | null
+  property?: string | null
   mustBe?: string
   mustNotBe?: string
   mustBeGt?: number

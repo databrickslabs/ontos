@@ -35,7 +35,6 @@ KNOWN_GAPS = {
         'authoritative definitions have no description column',
     '*.quality[].customProperties': 'quality checks have no custom properties table',
     '*.quality[].authoritativeDefinitions': 'quality checks have no authoritative definitions',
-    '*.quality[].arguments': 'quality checks have no arguments column',
     '*.quality[].rule': 'the deprecated `rule` goes out as `metric` (intended)',
     'description.customProperties': 'the description object has no custom properties table',
     'support[].customProperties': 'support channels have no custom properties table',

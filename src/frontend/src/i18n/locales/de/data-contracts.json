@@ -1158,7 +1158,37 @@
     "sqlQueryPlaceholder": "SELECT COUNT(*) FROM table WHERE...",
     "ruleExpressionLabel": "Regelausdruck",
     "ruleExpressionPlaceholder": "z. B. col_name is not null",
-    "addButton": "Regel hinzufügen"
+    "addButton": "Regel hinzufügen",
+    "argumentsInvalid": "Argumente müssen ein JSON-Objekt sein, z. B. {\"validValues\": [\"a\", \"b\"]}",
+    "metricLabel": "Metrik (ODCS)",
+    "noMetric": "Keine (alter Regelname)",
+    "originLabel": "Herkunft",
+    "argumentsLabel": "Argumente (JSON-Objekt)",
+    "argumentsPlaceholder": "{\"validValues\": [\"kg\", \"lb\"]}",
+    "legacyAliasHint": "Alter Name „{{name}}“: Er steht für die ODCS-Metrik {{metric}}, die der Export schreibt.",
+    "legacyNameHint": "Alter Name „{{name}}“: Er entspricht keiner einzelnen ODCS-Metrik. Wählen Sie Metrik und Argumente, damit die Regel maschinenlesbar wird.",
+    "unknownNameHint": "Unbekannter Regelname „{{name}}“: weder eine ODCS-Metrik noch ein bekannter alter Name. Wählen Sie eine Metrik.",
+    "legacyRuleLabel": "Alter Regelname",
+    "unknownWarningTitle": "Unbekannter Regelname",
+    "unknownWarning": "„{{rule}}“ ist weder eine ODCS-Metrik noch ein bekannter alter Name. Die Regel ist gespeichert; wählen Sie eine Metrik, damit sie maschinenlesbar wird.",
+    "legacyNameShort": "alter Name",
+    "unknownNameShort": "unbekannter Name",
+    "origins": {
+      "contract": "Vertrag",
+      "ontology": "Ontologie",
+      "suggestion": "Vorschlag",
+      "profiling": "Profiling"
+    },
+    "validation": {
+      "title": "Regelprüfung",
+      "loadFailed": "Die Qualitätsregeln konnten nicht geprüft werden.",
+      "ok": "Alle Regelnamen sind bekannt, und keine Quellen widersprechen sich.",
+      "unknownRule": "Unbekannter Regelname „{{rule}}“ in „{{name}}“ ({{target}}).",
+      "requiredButNullable": "{{target}} ist im Vertrag erforderlich, aber eine Regel aus {{origin}} erlaubt Nullwerte. Der Vertrag gilt.",
+      "nullableButRequired": "{{target}} darf im Vertrag leer sein, aber eine Regel aus {{origin}} verlangt einen Wert. Der Vertrag gilt.",
+      "thresholds": "{{target}}: unterschiedliche Schwellenwerte für {{metric}} aus verschiedenen Quellen.",
+      "wins": "für Gates verwendet"
+    }
   },
   "dqx": {
     "title": "Schemas mit DQX profilieren",

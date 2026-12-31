@@ -275,7 +275,8 @@ describe('QualityRuleFormDialog', () => {
       // Fill always-visible fields
       await user.type(screen.getByLabelText(/Rule Name/), 'Test Rule');
       await user.type(screen.getByLabelText(/Description/i), 'Test Description');
-      await user.type(screen.getByLabelText(/Rule Expression/i), 'COUNT(*) > 0');
+      // a library rule (the default type) names its legacy rule here
+      await user.type(screen.getByLabelText(/Legacy rule name/i), 'COUNT(*) > 0');
 
       expect(screen.getByDisplayValue('Test Rule')).toBeInTheDocument();
       expect(screen.getByDisplayValue('Test Description')).toBeInTheDocument();
@@ -400,6 +401,48 @@ describe('QualityRuleFormDialog', () => {
       await waitFor(() => {
         expect(mockOnOpenChange).toHaveBeenCalledWith(false);
       });
+    });
+  });
+
+  describe('Rule model (#1101)', () => {
+    const legacyRule: QualityRule = {
+      name: 'ids present', type: 'library', rule: 'notNull', metric: 'nullValues', rule_status: 'alias',
+      origin: 'ontology', must_be: '0', check_id: 'c1', schema_object: 'orders', property: 'id',
+    } as QualityRule;
+
+    it('shows the legacy name hint and the origin of a stored rule', () => {
+      renderWithProviders(
+        <QualityRuleFormDialog isOpen={true} onOpenChange={mockOnOpenChange} onSubmit={mockOnSubmit} initial={legacyRule} />
+      );
+      expect(screen.getByTestId('quality-rule-legacy-hint')).toHaveTextContent('nullValues');
+      expect(screen.getByTestId('quality-rule-origin')).toHaveTextContent(/Ontology/i);
+    });
+
+    it('keeps the fields it does not edit and sends metric and arguments', async () => {
+      const user = userEvent.setup();
+      mockOnSubmit.mockResolvedValue(undefined);
+      renderWithProviders(
+        <QualityRuleFormDialog isOpen={true} onOpenChange={mockOnOpenChange} onSubmit={mockOnSubmit} initial={legacyRule} />
+      );
+      await user.type(screen.getByLabelText(/Arguments/i), '{{"x": 1}');
+      await user.click(screen.getByRole('button', { name: /Save/i }));
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalled());
+      const sent = mockOnSubmit.mock.calls[0][0];
+      expect(sent).toMatchObject({
+        origin: 'ontology', must_be: '0', check_id: 'c1', schema_object: 'orders', property: 'id',
+        metric: 'nullValues', arguments: { x: 1 },
+      });
+    });
+
+    it('refuses arguments that are not a JSON object', async () => {
+      const user = userEvent.setup();
+      renderWithProviders(
+        <QualityRuleFormDialog isOpen={true} onOpenChange={mockOnOpenChange} onSubmit={mockOnSubmit} initial={legacyRule} />
+      );
+      await user.type(screen.getByLabelText(/Arguments/i), '[[1]');
+      await user.click(screen.getByRole('button', { name: /Save/i }));
+      expect(mockOnSubmit).not.toHaveBeenCalled();
+      expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
     });
   });
 });

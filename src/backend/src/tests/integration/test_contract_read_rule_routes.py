@@ -60,6 +60,7 @@ ROUTES = [
     "/api/data-contracts/{cid}/team-metadata",
     "/api/data-contracts/{cid}/maturity",
     "/api/data-contracts/{cid}/maturity/history",
+    "/api/data-contracts/{cid}/quality-rules/validation",
 ]
 
 NOT_FOUND = {"detail": "Contract not found"}

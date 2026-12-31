@@ -1158,7 +1158,37 @@
     "sqlQueryPlaceholder": "SELECT COUNT(*) FROM tabella WHERE...",
     "ruleExpressionLabel": "Espressione della Regola",
     "ruleExpressionPlaceholder": "es. col_name is not null",
-    "addButton": "Aggiungi Regola"
+    "addButton": "Aggiungi Regola",
+    "argumentsInvalid": "Gli argomenti devono essere un oggetto JSON, ad es. {\"validValues\": [\"a\", \"b\"]}",
+    "metricLabel": "Metrica (ODCS)",
+    "noMetric": "Nessuna (nome di regola legacy)",
+    "originLabel": "Origine",
+    "argumentsLabel": "Argomenti (oggetto JSON)",
+    "argumentsPlaceholder": "{\"validValues\": [\"kg\", \"lb\"]}",
+    "legacyAliasHint": "Nome legacy \"{{name}}\": corrisponde alla metrica ODCS {{metric}}, che l’esportazione scrive.",
+    "legacyNameHint": "Nome legacy \"{{name}}\": non corrisponde a una sola metrica ODCS. Scegli una metrica e degli argomenti per rendere la regola leggibile dalla macchina.",
+    "unknownNameHint": "Nome di regola sconosciuto \"{{name}}\": non è né una metrica ODCS né un nome legacy noto. Scegli una metrica.",
+    "legacyRuleLabel": "Nome di regola legacy",
+    "unknownWarningTitle": "Nome di regola sconosciuto",
+    "unknownWarning": "\"{{rule}}\" non è né una metrica ODCS né un nome legacy noto. La regola è salvata; scegli una metrica per renderla leggibile dalla macchina.",
+    "legacyNameShort": "nome legacy",
+    "unknownNameShort": "nome sconosciuto",
+    "origins": {
+      "contract": "Contratto",
+      "ontology": "Ontologia",
+      "suggestion": "Suggerimento",
+      "profiling": "Profilazione"
+    },
+    "validation": {
+      "title": "Validazione delle regole",
+      "loadFailed": "Impossibile verificare le regole di qualità.",
+      "ok": "Tutti i nomi di regola sono noti e nessuna fonte è in conflitto.",
+      "unknownRule": "Nome di regola sconosciuto \"{{rule}}\" in \"{{name}}\" ({{target}}).",
+      "requiredButNullable": "{{target}} è obbligatorio nel contratto, ma una regola da {{origin}} ammette valori nulli. Prevale il contratto.",
+      "nullableButRequired": "{{target}} ammette valori nulli nel contratto, ma una regola da {{origin}} richiede un valore. Prevale il contratto.",
+      "thresholds": "{{target}}: soglie diverse per {{metric}} da fonti diverse.",
+      "wins": "usata per i gate"
+    }
   },
   "dqx": {
     "title": "Profila Schemi con DQX",

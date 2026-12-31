@@ -112,6 +112,17 @@ PART_OF: Set[Tuple[str, str]] = {
     ('tag_namespace_permissions', 'namespace_id'),
     # Access policies: their search index (rebuilt with new ids on every edit)
     ('access_policy_index', 'policy_id'),
+    # Maturity levels: their gates (also one the Authority Maturity seed added to a
+    # demo level, #2152)
+    ('maturity_gates', 'maturity_level_id'),
+    # Authority Relations: their definition (re-created by an edit), DNA runs (a failed
+    # Compute DNAco keeps its run) and decisions (an MCP resolve records them), #2152
+    ('authority_criteria', 'relation_id'),
+    ('authority_resource_refs', 'relation_id'),
+    ('authority_prerequisites', 'relation_id'),
+    ('authority_dna_runs', 'relation_id'),
+    ('authority_decisions', 'relation_id'),
+    ('authority_decisions', 'dna_run_id'),
 }
 
 # (child table, foreign key column) -> the columns naming the link's other

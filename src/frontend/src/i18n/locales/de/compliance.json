@@ -205,6 +205,7 @@
       "budget_exceeded": "der Lauf hat sein Limit an Abfragen auf dem SQL-Warehouse erreicht",
       "table_no_access": "kein Zugriff auf die Tabelle",
       "table_not_found": "die Tabelle wurde nicht gefunden",
+      "table_not_in_information_schema": "die Tabelle ist im Information Schema nicht aufgeführt, daher können ihre Schlüssel nicht gelesen werden (keine Berechtigung oder eine Foreign- oder Shared-Tabelle)",
       "table_read_failed": "die Tabelle konnte nicht gelesen werden",
       "table_read_limit": "der Lauf hat sein Limit an Tabellenlesevorgängen erreicht",
       "transient": "das SQL-Warehouse war vorübergehend nicht verfügbar, auch nach erneuten Versuchen",

@@ -49,8 +49,6 @@ from src.common.compliance_entities import (
 )
 from src.common.uc_table_enrichment import (
     FIELD_GROUP,
-    KEYS,
-    TableConstraintsReader,
     NOT_EVALUATED_CODE,
     StatementCache,
     WarehouseSqlRunner,
@@ -1272,11 +1270,10 @@ class ComplianceManager:
     ) -> Optional[TableEnrichment]:
         """Tags / lineage / key columns to load for a run, or None when the rule reads none.
 
-        Tags and lineage come from system tables through the SQL warehouse, the
-        key columns from one ``tables.get`` per table (``tables.list`` has no
-        constraints). They are read only for rules on tables or views that use
-        them, and only for the tables selected by the parts of the rule's WHERE
-        that don't read them.
+        All of them come from system tables through the SQL warehouse, one
+        statement per catalog (``tables.list`` has no constraints). They are read
+        only for rules on tables or views that use them, and only for the tables
+        selected by the parts of the rule's WHERE that don't read them.
         """
         if ws is None or not any(t in ('table', 'view') for t in entity_types):
             return None
@@ -1294,11 +1291,8 @@ class ComplianceManager:
         if warehouse_id:
             cache = statement_cache or StatementCache()
             runner = cache.runner(WarehouseSqlRunner(ws, warehouse_id))
-        # Key columns are read per table with tables.get (tables.list has no constraints)
-        table_reader = TableConstraintsReader(ws) if KEYS in groups else None
         return TableEnrichment(
             groups=groups, runner=runner, scope=conditions_without(where, FIELD_GROUP),
-            table_reader=table_reader,
         )
 
     def run_policy_inline(

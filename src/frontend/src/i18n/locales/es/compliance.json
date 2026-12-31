@@ -205,6 +205,7 @@
       "budget_exceeded": "la ejecución alcanzó su límite de consultas en el SQL warehouse",
       "table_no_access": "sin acceso a la tabla",
       "table_not_found": "no se encontró la tabla",
+      "table_not_in_information_schema": "la tabla no aparece en el information schema, así que sus claves no se pueden leer (sin permiso sobre ella, o es una tabla externa o compartida)",
       "table_read_failed": "no se pudo leer la tabla",
       "table_read_limit": "la ejecución alcanzó su límite de lecturas de tablas",
       "transient": "el SQL warehouse no estuvo disponible temporalmente, ni siquiera tras los reintentos",

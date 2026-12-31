@@ -5,10 +5,10 @@ Pure helper: it makes no API call, it reads what the given ``TableInfo`` holds:
 ``partition_index``), which ``tables.list`` returns, and ``table_constraints``,
 which ``tables.list`` does NOT return (only ``tables.get`` does: databricks-sdk
 ``TablesAPI.list`` docs). So the key fields are only valid on a ``TableInfo``
-from ``tables.get``; the compliance loader, which lists tables, takes them from
-``TableConstraintsReader`` (see ``uc_table_enrichment``) and leaves them out of
-the listed entity. Other entity dicts that point to a UC table can reuse this
-with a ``tables.get`` result.
+from ``tables.get``; the compliance loader, which lists tables, reads them from
+the information schema (``apply_key_rows`` in ``uc_table_enrichment``, through
+``key_fields_from_names``) and leaves them out of the listed entity. Other
+entity dicts that point to a UC table can reuse this with a ``tables.get`` result.
 """
 
 from typing import Any, Dict, List, Optional
@@ -53,25 +53,41 @@ KEY_FIELDS = (
 )
 
 
-def key_column_fields(table: Any) -> Dict[str, Any]:
-    """The ``KEY_FIELDS`` of one ``TableInfo`` that carries ``table_constraints``."""
-    comments = {
-        getattr(c, 'name', None): getattr(c, 'comment', None)
-        for c in (getattr(table, 'columns', None) or [])
-    }
-    primary = _key_column_names(table, 'primary_key_constraint')
-    foreign = _key_column_names(table, 'foreign_key_constraint')
+def key_fields_from_names(
+    primary: List[str], foreign: List[str], columns: List[Any],
+) -> Dict[str, Any]:
+    """The ``KEY_FIELDS`` for the given key column names.
+
+    ``columns``: the table's columns, as ``TableInfo`` columns or entity dicts
+    with ``name`` and ``comment``. Names are matched without case, as Unity
+    Catalog compares them; a key column the table doesn't list has no comment.
+    """
+    comments = {}
+    for c in columns:
+        name, comment = (
+            (c.get('name'), c.get('comment')) if isinstance(c, dict)
+            else (getattr(c, 'name', None), getattr(c, 'comment', None))
+        )
+        comments[str(name).lower()] = comment
     return {
-        'primary_key_columns': primary,
-        'foreign_key_columns': foreign,
-        # A key column the table doesn't list has no comment either
+        'primary_key_columns': list(primary),
+        'foreign_key_columns': list(foreign),
         'primary_key_columns_without_comment_count': sum(
-            1 for n in primary if not _has_comment(comments.get(n))
+            1 for n in primary if not _has_comment(comments.get(str(n).lower()))
         ),
         'foreign_key_columns_without_comment_count': sum(
-            1 for n in foreign if not _has_comment(comments.get(n))
+            1 for n in foreign if not _has_comment(comments.get(str(n).lower()))
         ),
     }
+
+
+def key_column_fields(table: Any) -> Dict[str, Any]:
+    """The ``KEY_FIELDS`` of one ``TableInfo`` that carries ``table_constraints``."""
+    return key_fields_from_names(
+        _key_column_names(table, 'primary_key_constraint'),
+        _key_column_names(table, 'foreign_key_constraint'),
+        list(getattr(table, 'columns', None) or []),
+    )
 
 
 def table_column_fields(table: Any) -> Dict[str, Any]:

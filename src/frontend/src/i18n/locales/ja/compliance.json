@@ -205,6 +205,7 @@
       "budget_exceeded": "この実行は SQL ウェアハウスでのクエリ数の上限に達しました",
       "table_no_access": "テーブルにアクセスできません",
       "table_not_found": "テーブルが見つかりません",
+      "table_not_in_information_schema": "テーブルが information schema に表示されないため、キーを読み取れません（権限がないか、外部テーブルまたは共有テーブルです）",
       "table_read_failed": "テーブルを読み取れませんでした",
       "table_read_limit": "この実行はテーブル読み取り数の上限に達しました",
       "transient": "SQL ウェアハウスが一時的に利用できず、再試行しても回復しませんでした",

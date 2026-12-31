@@ -231,12 +231,12 @@ layout before deploying.
 #### OAuth scope changes {#oauth-scope-changes}
 
 When the deployment's required OAuth scopes change — for example,
-adding `unity-catalog` to the manifest — already-authorized users
+adding `ai-gateway` to the manifest — already-authorized users
 do **not** automatically pick up the new scope set. The first-visit
 scope-acceptance is stored in the user's browser cookie for the
 app's URL and re-used until the cookie is cleared. The visible
 symptom is an error like
-`"Provided OAuth token does not have required scopes: unity-catalog"`
+`"Provided OAuth token does not have required scopes: ai-gateway"`
 even though the manifest lists the scope correctly.
 
 The fix is per-user: clear the cookie for the app's URL and reload

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from src.common.logging import get_logger
 from src.db_models.data_contracts import DataContractDb, SchemaObjectDb, SchemaPropertyDb
 from src.models.term_mappings import RunTargetFilter
+from src.utils.semantic_property_identity import property_entity_id, parse_nested_property_id, stored_property_paths
 
 from ..types import TargetEntity
 
@@ -37,7 +38,8 @@ class ContractAdapter:
         #   data_contract            -> contract_id
         #   data_contract_schema     -> "{contract_id}#{schema_name}"
         #   data_contract_property   -> "{contract_id}#{schema_name}#{prop_name}"
-        parts = entity_id.split("#")
+        nested = parse_nested_property_id(entity_id)
+        parts = [nested[0], nested[1], nested[2][-1]] if nested else entity_id.split("#", 2)
         contract = db.query(DataContractDb).filter(DataContractDb.id == parts[0]).first()
         if not contract:
             return None
@@ -71,15 +73,19 @@ class ContractAdapter:
                     "description": schema_obj.description,
                 },
             )
-        prop = next(
-            (p for p in (schema_obj.properties or []) if p.name == parts[2] and not p.parent_property_id),
-            None,
-        )
+        if nested:
+            paths = stored_property_paths(schema_obj.properties or [])
+            prop = next((p for p in schema_obj.properties or [] if list(paths[p.id]) == nested[2]), None)
+        else:
+            prop = next(
+                (p for p in (schema_obj.properties or []) if p.name == parts[2] and not p.parent_property_id),
+                None,
+            )
         if not prop:
             return None
         return TargetEntity(
             entity_type="data_contract_property",
-            entity_id=f"{contract_id}#{schema_obj.name}#{prop.name}",
+            entity_id=entity_id,
             name=prop.name,
             label=prop.business_name or prop.name,
             type_label=prop.logical_type or prop.physical_type or "",
@@ -149,12 +155,9 @@ class ContractAdapter:
                 if "data_contract_property" not in wanted_types:
                     continue
 
+                paths = stored_property_paths(schema_obj.properties or [])
                 for prop in schema_obj.properties or []:
-                    # Only top-level properties for v1; nested struct fields
-                    # could be added later by recursing on parent_property_id.
-                    if prop.parent_property_id:
-                        continue
-                    prop_id = f"{contract_id}#{schema_obj.name}#{prop.name}"
+                    prop_id = property_entity_id(contract_id, schema_obj.name, paths[prop.id])
                     yield TargetEntity(
                         entity_type="data_contract_property",
                         entity_id=prop_id,

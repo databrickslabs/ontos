@@ -1,3 +1,4 @@
+import { propertyIdentityParts } from '@/lib/semantic-property-identity'
 import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -177,7 +178,8 @@ export default function LinkedObjectsPanel({
               continue
             }
             case 'data_contract_property': {
-              const [contractId, schemaName, propertyName] = String(link.entity_id).split('#')
+              const [contractId, schemaName, path] = propertyIdentityParts(String(link.entity_id)) || ['', '', []]
+              const propertyName = path.join('.')
               if (contractId) {
                 const contractRes = await get<any>(`/api/data-contracts/${contractId}`)
                 const title =
@@ -321,7 +323,7 @@ export default function LinkedObjectsPanel({
       case 'data_contract_property': {
         // entity_id is {contractId}#{schema}[#{property}] — navigate to the
         // parent contract (the schema/property live inside it).
-        const contractId = String(link.entity_id).split('#')[0]
+        const contractId = propertyIdentityParts(String(link.entity_id))?.[0] || String(link.entity_id).split('#')[0]
         navigate(`/data-contracts/${contractId}`)
         return
       }

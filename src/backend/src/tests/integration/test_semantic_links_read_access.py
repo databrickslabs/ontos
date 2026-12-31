@@ -14,6 +14,8 @@ NO_CONCEPTS = 'Links without semantic-models'
 READER = 'Links semantic-models reader'
 
 READS = [
+    '/api/semantic-links/entity?entity_type=data_contract_property&entity_id=c1%2Fproperty%2Fs%2Fa%2Fb',
+    '/api/semantic-links/entity-prefix?entity_type=data_contract_property&entity_id_prefix=c1%2Fproperty%2Fs%2F',
     '/api/semantic-links/entity/data_product/p1',
     '/api/semantic-links/entity-prefix/data_contract_property/c1%23s%23',
     '/api/semantic-links/by-iri?iri=http%3A%2F%2Fexample.com%2Fonto%23Customer',

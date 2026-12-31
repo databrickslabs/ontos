@@ -70,6 +70,7 @@ from src.models.tags import DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
 from src.common.lifecycle_status import check_status_unchanged
+from src.utils.odcs_property_hierarchy import nest_properties, property_rows
 from src.common.version_visibility import caller_identities, owns_draft
 
 from src.controller.lifecycle_service import lifecycle_service
@@ -136,6 +137,7 @@ from src.utils.odcs_quality_operators import (
     implementation_page_text, implementation_text, odcs_implementation, odcs_quality_check,
     operator_columns, tags_text,
 )
+from src.utils.semantic_property_identity import property_entity_id, walk_property_documents
 from src.utils.schema_editor_fields import keep_unsent_fields
 from src.utils.property_custom_properties import SCHEMA_PROPERTY_ORDER
 from src.utils.property_custom_properties import (
@@ -1419,6 +1421,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if description:
             odcs['description'] = description
             
+        property_hierarchies = []
         # Build schema array from relationships
         if hasattr(db_obj, 'schema_objects') and db_obj.schema_objects:
             relationship_ids = all_relationship_ids or _writes_relationship_ids(db_obj.api_version)
@@ -1703,6 +1706,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     if ctx_dict:
                         schema_dict['context'] = ctx_dict
 
+                property_hierarchies.append((list(schema_obj.properties), schema_dict))
                 schema.append(schema_dict)
             odcs['schema'] = schema
 
@@ -1992,6 +1996,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         # test harness's shared single SQLite connection that commit lands on the
         # outer per-test transaction, defeating its rollback and leaking rows across
         # tests; in production it was simply a redundant session + commit per export.
+        for rows, document in property_hierarchies:
+            document['properties'] = nest_properties(rows, document['properties'])
+
         try:
             session_cm = nullcontext(db_session) if db_session is not None else get_db_session()
             with session_cm as db:
@@ -2029,9 +2036,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
                         # Property-level semantic assignments
                         if 'properties' in schema_dict:
-                            for prop_dict in schema_dict['properties']:
-                                prop_name = prop_dict['name']
-                                prop_entity_id = f"{db_obj.id}#{schema_name}#{prop_name}"
+                            for prop_dict, path in walk_property_documents(schema_dict['properties']):
+                                prop_entity_id = property_entity_id(str(db_obj.id), schema_name, path)
                                 prop_links = semantic_manager.list_for_entity(entity_id=prop_entity_id, entity_type='data_contract_property')
                                 if prop_links:
                                     if 'authoritativeDefinitions' not in prop_dict:
@@ -2191,9 +2197,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         custom_property_ids: Optional[Dict[str, Dict[str, Dict[str, str]]]] = None,
         include_object_quality: bool = False,
         from_document: bool = False,
+        strict_semantic_links: bool = False,
     ):
         """
         Create schema objects and properties for a contract using bulk inserts.
+
+        ``strict_semantic_links``: propagate link errors so a replacing update
+        rolls back the schema and its old links together. Imports stay best-effort.
         
         Assigns UUIDs in Python to avoid per-row db.flush() round-trips.
         ``custom_property_ids``: per schema and property name, the ODCS ids of
@@ -2261,12 +2271,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
             properties = schema_dict.get('properties', [])
 
-            for position, prop_data in enumerate(properties or []):
-                if hasattr(prop_data, 'model_dump'):
-                    prop_dict = prop_data.model_dump()
-                else:
-                    prop_dict = prop_data
-
+            property_paths = {}
+            for prop_dict, prop_id, parent_id, position in property_rows(properties):
+                path = (*property_paths.get(parent_id, ()), prop_dict.get('name', 'column'))
+                property_paths[prop_id] = path
                 logical_type_options = read_type_options(prop_dict)
                 # ontos.* custom properties are type options, not custom properties;
                 # an array's items.logicalType is its item type
@@ -2300,10 +2308,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 if prop_dict.get('transformSourceObjects'):
                     transform_source_objects_json = json.dumps(prop_dict['transformSourceObjects']) if isinstance(prop_dict['transformSourceObjects'], list) else str(prop_dict['transformSourceObjects'])
 
-                prop_id = str(uuid4())
                 prop = SchemaPropertyDb(
                     id=prop_id,
                     object_id=schema_obj_id,
+                    parent_property_id=parent_id,
                     stable_id=prop_dict.get('id'),
                     name=prop_dict.get('name', 'column'),
                     logical_type=prop_dict.get('logicalType') or prop_dict.get('logical_type', 'string'),
@@ -2371,7 +2379,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     SchemaPropertyAuthoritativeDefinitionDb, 'property_id', prop_id, prop_auth_defs,
                 ))
                 if prop_auth_defs and current_user:
-                    prop_semantic_work.append((contract_id, schema_dict.get('name', 'table'), prop_dict.get('name', 'column'), prop_auth_defs))
+                    prop_semantic_work.append((contract_id, schema_dict.get('name', 'table'), path, prop_auth_defs))
 
             # Collect schema-level relationships (ODCS v3.1.0)
             for rel_data in (schema_dict.get('relationships') or []):
@@ -2429,16 +2437,19 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     authoritative_definitions=auth_defs,
                     created_by=current_user,
                     commit=commit_links,
+                    strict=strict_semantic_links,
                 )
-            for cid, sname, pname, auth_defs in prop_semantic_work:
+            for cid, sname, path, auth_defs in prop_semantic_work:
                 process_property_semantic_links(
                     semantic_manager=semantic_manager,
                     contract_id=cid,
                     schema_name=sname,
-                    property_name=pname,
+                    property_name=path[-1],
+                    property_path=list(path),
                     authoritative_definitions=auth_defs,
                     created_by=current_user,
                     commit=commit_links,
+                    strict=strict_semantic_links,
                 )
 
     @staticmethod
@@ -3358,6 +3369,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
             self._assign_tags_on_create(db, created.id, data_dict.get('tags'), current_user)
 
+            # Persist delivery intent with the contract; attempt it only after commit.
+            self._queue_delivery_after_commit(
+                db, created, DeliveryChangeType.CONTRACT_CREATE, user=current_user,
+            )
             db.commit()
             db.refresh(created)
             
@@ -3379,14 +3394,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 )
             except Exception as log_err:
                 logger.warning(f"Failed to log change for contract creation: {log_err}")
-            
-            # Queue delivery for active modes
-            self._queue_delivery(
-                entity=created,
-                change_type=DeliveryChangeType.CONTRACT_CREATE,
-                user=current_user,
-                background_tasks=background_tasks,
-            )
             
             self._update_search_index(created, db)
             return created
@@ -3626,9 +3633,18 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             SchemaObjectDb.id == existing.id
                         ).delete()
 
-                if schemas_to_create:
+                replaced_names = {s.get('name', '') for s in schemas_to_create} | (set(existing_schemas) - incoming_names)
+                if replaced_names:
                     from src.controller.semantic_links_manager import SemanticLinksManager
                     semantic_manager = SemanticLinksManager(db)
+                    for name in replaced_names:
+                        for _, path in walk_property_documents(stored_objects.get(name, {}).get('properties', [])):
+                            entity_id = property_entity_id(contract_id, name, path)
+                            for link in semantic_manager.list_for_entity(entity_id, 'data_contract_property'):
+                                semantic_manager.remove(link.id, removed_by=current_user, commit=False)
+                if schemas_to_create:
+                    from src.controller.semantic_links_manager import SemanticLinksManager
+                    semantic_manager = semantic_manager or SemanticLinksManager(db)
                     # Object-level quality kept from a recreated object is in
                     # its `quality`; `qualityRules` (below) still replaces it.
                     # Their semantic links are written in the update's commit
@@ -3637,6 +3653,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         custom_property_ids=custom_property_ids,
                         include_object_quality=True,
                         semantic_manager=semantic_manager, commit_links=False,
+                        strict_semantic_links=True,
                     )
             
             # Handle contract-level context (ODCS v3.2.0) if provided: replace-all.
@@ -3814,6 +3831,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         semantic_manager=semantic_manager, commit=False,
                     )
 
+            # Persist delivery intent with the contract; attempt it only after commit.
+            self._queue_delivery_after_commit(
+                db, updated, DeliveryChangeType.CONTRACT_UPDATE, user=current_user,
+            )
             db.commit()
             if semantic_manager is not None:
                 semantic_manager.apply_graph_changes()
@@ -3837,14 +3858,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 )
             except Exception as log_err:
                 logger.warning(f"Failed to log change for contract update: {log_err}")
-            
-            # Queue delivery for active modes
-            self._queue_delivery(
-                entity=updated,
-                change_type=DeliveryChangeType.CONTRACT_UPDATE,
-                user=current_user,
-                background_tasks=background_tasks,
-            )
             
             self._update_search_index(updated, db)
             return updated
@@ -8965,6 +8978,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 if options:
                     item["logicalTypeOptions"] = options
                 prop_items.append(item)
+
+            prop_items = nest_properties(props_by_object.get(schema_obj.id, []), prop_items)
 
             schema_objects.append(SchemaObject(
                 name=schema_obj.name,

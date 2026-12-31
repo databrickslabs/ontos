@@ -1,3 +1,4 @@
+import { propertyEntityId, nestedPropertyPrefix } from '@/lib/semantic-property-identity'
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { buildContractMetadataUpdate } from '@/lib/contract-metadata-payload'
 import { contractDomainErrorText } from '@/lib/contract-domain-error'
@@ -126,7 +127,7 @@ const createSchemaPropertyColumns = (
     cell: ({ row }) => {
       const property = row.original
       const schemaName = contract?.schema?.[selectedSchemaIndex]?.name || ''
-      const propertyKey = `${schemaName}#${property.name}`
+      const propertyKey = propertyEntityId(contract?.id || '', schemaName, [property.name])
       const links = propertyLinks[propertyKey] || []
 
       return (
@@ -275,6 +276,13 @@ export default function DataContractDetails() {
   const [selectedSchemaIndex, setSelectedSchemaIndex] = useState(0)
   const [schemaLinks, setSchemaLinks] = useState<Record<string, EntitySemanticLink[]>>({})
   const [propertyLinks, setPropertyLinks] = useState<Record<string, EntitySemanticLink[]>>({})
+  // Only a completed read for the current contract, permission and request may
+  // replace the API's persisted definitions, including with an empty link set.
+  const propertyLinkScope = useRef({ contractId, canReadConcepts, requests: {} as Record<string, number> })
+  if (propertyLinkScope.current.contractId !== contractId || propertyLinkScope.current.canReadConcepts !== canReadConcepts) {
+    propertyLinkScope.current = { contractId, canReadConcepts, requests: {} }
+  }
+  const [successfulPropertyLinkReads, setSuccessfulPropertyLinkReads] = useState<Record<string, typeof propertyLinkScope.current>>({})
   // The contract last read, so fetchDetails knows a refresh from the first read
   const contractReadFor = useRef<string | null>(null)
   // Without the read, no schema or column links from before stay on the page
@@ -282,6 +290,7 @@ export default function DataContractDetails() {
     if (!canReadConcepts) {
       setSchemaLinks({})
       setPropertyLinks({})
+      setSuccessfulPropertyLinkReads({})
     }
   }, [canReadConcepts])
 
@@ -530,36 +539,40 @@ export default function DataContractDetails() {
     }
   }, [contractId, canReadConcepts])
 
-  // Fetch column-level concept assignments for a schema in one call. Links are
-  // stored with entity_id "{contractId}#{schema}#{property}"; we key state by
-  // "{schema}#{property}" to match the column renderer (see propertyLinks use).
+  // Fetch legacy roots and encoded nested paths; keep state by exact entity id.
   const fetchPropertySemanticLinks = useCallback(async (schemaName: string) => {
     if (!contractId || !schemaName || !canReadConcepts) return
+    const scope = propertyLinkScope.current
+    const request = (scope.requests[schemaName] || 0) + 1
+    scope.requests[schemaName] = request
+    const isCurrent = () => propertyLinkScope.current === scope && scope.requests[schemaName] === request
+    setSuccessfulPropertyLinkReads(previous => {
+      const next = { ...previous }
+      delete next[schemaName]
+      return next
+    })
     try {
-      const prefix = `${contractId}#${schemaName}#`
-      const res = await fetch(`/api/semantic-links/entity-prefix/data_contract_property/${encodeURIComponent(prefix)}`)
-      if (!res.ok) return
-      const data = await res.json()
+      const prefixes = [`${contractId}#${schemaName}#`, nestedPropertyPrefix(contractId, schemaName)]
+      const responses = await Promise.all(prefixes.map(prefix =>
+        fetch(`/api/semantic-links/entity-prefix?entity_type=data_contract_property&entity_id_prefix=${encodeURIComponent(prefix)}`)))
+      if (responses.some(res => !res.ok)) return
+      const batches = await Promise.all(responses.map(res => res.json()))
+      if (!isCurrent() || batches.some(batch => !Array.isArray(batch))) return
       const byKey: Record<string, EntitySemanticLink[]> = {}
-      for (const link of (Array.isArray(data) ? data : [])) {
-        // entity_id: "{contractId}#{schema}#{property}" -> key "{schema}#{property}"
-        const parts = String(link.entity_id).split('#')
-        const propName = parts.slice(2).join('#')
-        if (!propName) continue
-        const key = `${schemaName}#${propName}`
-        ;(byKey[key] = byKey[key] || []).push(link)
+      for (const link of batches.flatMap(data => Array.isArray(data) ? data : [])) {
+        const key = String(link.entity_id)
+        if (!prefixes.some(prefix => key.startsWith(prefix))) continue
+        const entries = (byKey[key] ||= [])
+        if (!entries.some(existing => existing.id === link.id)) entries.push(link)
       }
-      // The prefix response is the authoritative full set for this schema, so
-      // replace every "{schemaName}#*" entry rather than merging — otherwise a
-      // property whose last assignment was removed would keep showing a stale
-      // link until a full reload.
       setPropertyLinks(prev => {
         const next: Record<string, EntitySemanticLink[]> = {}
         for (const [key, value] of Object.entries(prev)) {
-          if (!key.startsWith(`${schemaName}#`)) next[key] = value
+          if (!prefixes.some(prefix => key.startsWith(prefix))) next[key] = value
         }
         return { ...next, ...byKey }
       })
+      setSuccessfulPropertyLinkReads(previous => ({ ...previous, [schemaName]: scope }))
     } catch (e) {
       console.warn('Failed to fetch property links for', schemaName, ':', e)
     }
@@ -1062,6 +1075,9 @@ export default function DataContractDetails() {
   }
 
   const clearSchemaCache = () => {
+    propertyLinkScope.current = { contractId, canReadConcepts, requests: {} }
+    setSuccessfulPropertyLinkReads({})
+    setPropertyLinks({})
     setSchemaProperties({})
     setSchemaPropTotal({})
     setSchemaPropPage({})
@@ -1101,23 +1117,32 @@ export default function DataContractDetails() {
     const baseSchema = contract.schema[editingSchemaIndex]
     const SEMANTIC_ASSIGNMENT_TYPE = 'http://databricks.com/ontology/uc/semanticAssignment'
     const sourceProperties = allSchemaProperties[baseSchema.name] || baseSchema.properties || []
-    const enrichedProperties = sourceProperties.map((prop: any) => {
-      const propertyKey = `${baseSchema.name}#${prop.name}`
+    const hasAuthoritativeLinks = canReadConcepts && contract.id === contractId
+      && successfulPropertyLinkReads[baseSchema.name] === propertyLinkScope.current
+    const enrichProperties = (properties: any[], parent: string[] = []): any[] => properties.map(prop => {
+      const path = [...parent, prop.name]
+      const propertyKey = propertyEntityId(contract.id, baseSchema.name, path)
       const links: EntitySemanticLink[] = propertyLinks[propertyKey] || []
-      const authoritativeDefinitions = links.length > 0
-        ? links.map(l => ({ url: l.iri, type: SEMANTIC_ASSIGNMENT_TYPE }))
-        : (prop.authoritativeDefinitions || [])
-      const semanticConcepts = links.length > 0
-        ? links.map(l => ({ iri: l.iri, label: l.label }))
-        : ((prop as any).semanticConcepts || (prop.authoritativeDefinitions || []).map((d: { url: string }) => ({ iri: d.url })))
+      const nonSemanticDefinitions = (prop.authoritativeDefinitions || [])
+        .filter((definition: { type: string }) => definition.type !== SEMANTIC_ASSIGNMENT_TYPE)
+      const authoritativeDefinitions = hasAuthoritativeLinks ? [
+        ...nonSemanticDefinitions,
+        ...links.map(link => ({ url: link.iri, type: SEMANTIC_ASSIGNMENT_TYPE })),
+      ] : (prop.authoritativeDefinitions || [])
+      const semanticConcepts = hasAuthoritativeLinks
+        ? links.map(link => ({ iri: link.iri, label: link.label }))
+        : authoritativeDefinitions.filter((definition: { type: string }) => definition.type === SEMANTIC_ASSIGNMENT_TYPE)
+          .map((definition: { url: string }) => ({ iri: definition.url }))
       return {
         ...prop,
-        authoritativeDefinitions: authoritativeDefinitions.length > 0 ? authoritativeDefinitions : undefined,
-        semanticConcepts: semanticConcepts.length > 0 ? semanticConcepts : undefined,
+        authoritativeDefinitions,
+        semanticConcepts,
+        ...(prop.properties ? { properties: enrichProperties(prop.properties, path) } : {}),
       }
     })
+    const enrichedProperties = enrichProperties(sourceProperties)
     return { ...baseSchema, properties: enrichedProperties }
-  }, [contract, editingSchemaIndex, propertyLinks, allSchemaProperties])
+  }, [contract, contractId, canReadConcepts, editingSchemaIndex, propertyLinks, successfulPropertyLinkReads, allSchemaProperties])
 
   const handleDeleteSchema = async (index: number) => {
     if (!contract || !contractId) return

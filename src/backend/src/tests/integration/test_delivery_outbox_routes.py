@@ -127,3 +127,43 @@ def test_a_user_without_the_delivery_settings_cant_list_or_redeliver(client, git
     finally:
         app.dependency_overrides[get_user_details_from_sdk] = admin
     assert git.files == {}
+
+
+def test_contract_save_retries_via_outbox_and_writes_odcs(client, git):
+    import uuid
+
+    name = f'Order Events {uuid.uuid4().hex[:8]}'
+    response = client.post('/api/data-contracts', json={
+        'name': name, 'version': '1.0.0', 'status': 'active',
+        'schema': [{'name': 'events', 'logicalType': 'object', 'properties': [
+            {'name': 'event_id', 'logicalType': 'string', 'required': True},
+            {'name': 'payload', 'logicalType': 'object', 'properties': [
+                {'name': 'kind', 'logicalType': 'string'},
+            ]},
+        ]}],
+    })
+    assert response.status_code == 200, response.text
+    contract_id = response.json()['id']
+    listed = client.get('/api/delivery/outbox')
+    assert listed.status_code == 200, listed.text
+    [row] = [row for row in listed.json()['rows'] if row['entity_id'] == contract_id]
+    assert (row['entity_type'], row['status'], row['code']) == (
+        'DataContract', 'pending', 'delivery_git_unavailable')
+
+    git.is_cloned = True
+    response = client.post(f'/api/delivery/DataContract/{contract_id}/redeliver')
+    assert response.status_code == 200, response.text
+    assert response.json()['delivery']['status'] == 'delivered'
+    [document] = [doc for doc in git.files.values() if doc.get('id') == contract_id]
+    assert document['kind'] == 'DataContract'
+    assert document['schema'][0]['properties'][0]['name'] == 'event_id'
+    assert document['schema'][0]['properties'][1]['properties'][0]['name'] == 'kind'
+    assert 'spec' not in document
+
+    response = client.put(f'/api/data-contracts/{contract_id}', json={
+        'description': {'purpose': 'Updated events'},
+    })
+    assert response.status_code == 200, response.text
+    [document] = [doc for doc in git.files.values() if doc.get('id') == contract_id]
+    assert document['description']['purpose'] == 'Updated events'
+    assert document['schema'][0]['properties'][1]['properties'][0]['name'] == 'kind'

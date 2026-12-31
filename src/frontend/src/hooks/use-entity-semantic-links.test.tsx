@@ -124,3 +124,11 @@ describe('useEntitySemanticLinks', () => {
     expect(result.current.links).toEqual([other]);
   });
 });
+
+it('transports encoded nested property identities in a query without path decoding', async () => {
+  perms.level = FeatureAccessLevel.READ_ONLY;
+  const id = 'c/property/s%23%2F%25_/a%2Fb/id%23%25';
+  const { result } = renderHook(() => useEntitySemanticLinks('data_contract_property', id));
+  await waitFor(() => expect(result.current.links).toEqual([LINK]));
+  expect(getMock).toHaveBeenCalledWith(`/api/semantic-links/entity?entity_type=data_contract_property&entity_id=${encodeURIComponent(id)}`);
+});

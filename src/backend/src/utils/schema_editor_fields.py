@@ -91,6 +91,15 @@ def keep_unsent_fields(payload: Dict[str, Any], stored: Dict[str, Any]) -> Dict[
                     column[key] = previous[key]
                     if key == 'relationships':  # export form: `id` is the ODCS id
                         column[key] = [_api_relationship(r) for r in previous[key]]
+            # The editor may leave an object's nested columns out of its form.
+            # Preserve those columns, or complete explicitly sent children recursively.
+            if not _sent(column, 'properties') and previous.get('properties') is not None:
+                column['properties'] = previous['properties']
+            elif column.get('properties') is not None:
+                column['properties'] = keep_unsent_fields(
+                    {'properties': column['properties']},
+                    {'properties': previous.get('properties') or []},
+                )['properties']
             definitions = _definitions(column.get('authoritativeDefinitions'), previous.get('authoritativeDefinitions'))
             if definitions is not None:
                 column['authoritativeDefinitions'] = definitions

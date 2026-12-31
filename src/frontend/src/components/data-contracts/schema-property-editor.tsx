@@ -310,7 +310,7 @@ function SchemaPropertyEditorInner(
       setSemanticConcepts(concepts)
     } else if (prop.authoritativeDefinitions && prop.authoritativeDefinitions.length > 0) {
       // Derive from authoritativeDefinitions
-      setSemanticConcepts(prop.authoritativeDefinitions.map(def => ({ iri: def.url })))
+      setSemanticConcepts(prop.authoritativeDefinitions.filter(def => def.type === SEMANTIC_ASSIGNMENT_TYPE).map(def => ({ iri: def.url })))
     } else {
       setSemanticConcepts([])
     }
@@ -1171,7 +1171,10 @@ function SchemaPropertyEditorInner(
                   onConceptsChange={(concepts) => {
                     setSemanticConcepts(concepts)
                     // Keep authoritativeDefinitions in sync
-                    setAuthoritativeDefinitions(concepts.map(c => ({ url: c.iri, type: SEMANTIC_ASSIGNMENT_TYPE })))
+                    setAuthoritativeDefinitions(previous => [
+                      ...previous.filter(def => def.type !== SEMANTIC_ASSIGNMENT_TYPE),
+                      ...concepts.map(c => ({ url: c.iri, type: SEMANTIC_ASSIGNMENT_TYPE })),
+                    ])
                   }}
                   entityType="data_contract_property"
                   entityId={name || 'property'}

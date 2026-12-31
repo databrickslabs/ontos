@@ -69,6 +69,7 @@ from src.db_models.metadata import (
 from src.db_models.quality import QualityItemDb
 from src.db_models.rdf_triples import RdfTripleDb
 from src.db_models.semantic_links import EntitySemanticLinkDb
+from src.utils.semantic_property_identity import nested_property_prefix, parse_nested_property_id
 from src.db_models.tags import EntityTagAssociationDb
 from src.db_models.term_mappings import MappingSuggestionDb
 
@@ -180,6 +181,18 @@ def remove_entities_rows(
             removed[key] += db.query(model).filter(
                 _type_filter(key, model, entity_type), model.entity_id.in_(chunk),
             ).delete(synchronize_session=False)
+            if entity_type == 'data_contract':
+                child_pks = _child_ids(db, model, model.entity_type, model.entity_id,
+                                       _CHILD_LINK_TYPES[entity_type], chunk)
+                if model is DocumentMetadataDb and child_pks:
+                    for document_id, storage_path, source_path in db.query(
+                        DocumentMetadataDb.id, DocumentMetadataDb.storage_path, DocumentMetadataDb.source_path,
+                    ).filter(DocumentMetadataDb.id.in_(child_pks)).all():
+                        if source_path:
+                            imported.append((str(document_id), source_path))
+                        elif storage_path:
+                            paths.append(storage_path)
+                removed[key] += _delete_ids(db, model, child_pks)
         links += _remove_semantic_links(db, entity_type, chunk)
         removed[WIZARD_SESSIONS] += db.query(AgreementWizardSessionDb).filter(
             AgreementWizardSessionDb.entity_type == entity_type, AgreementWizardSessionDb.entity_id.in_(chunk),
@@ -241,6 +254,17 @@ def _remove_semantic_links(db: Session, entity_type: str, ids: List[str]) -> Lis
                 # Not the deleted contract's when a longer contract id owns it.
                 if owner is not None and not any(row.entity_id.startswith(o + "#") for o in owners.get(owner, [])):
                     rows.append(row)
+    if entity_type == 'data_contract':
+        for start in range(0, len(ids), _CHILD_CHUNK):
+            chunk = ids[start:start + _CHILD_CHUNK]
+            found = db.query(EntitySemanticLinkDb.id, EntitySemanticLinkDb.entity_type,
+                             EntitySemanticLinkDb.entity_id, EntitySemanticLinkDb.iri).filter(
+                EntitySemanticLinkDb.entity_type == 'data_contract_property',
+                or_(*[EntitySemanticLinkDb.entity_id.startswith(nested_property_prefix(i), autoescape=True)
+                      for i in chunk]),
+            ).all()
+            rows.extend(row for row in found
+                        if (parts := parse_nested_property_id(row.entity_id)) and parts[0] in chunk)
     link_ids = list({r.id for r in rows})
     for start in range(0, len(link_ids), _CHUNK_SIZE):
         db.query(EntitySemanticLinkDb).filter(
@@ -273,6 +297,15 @@ def _child_ids(db: Session, model, type_column, id_column, child_types: Tuple[st
             owner = max((i for i in chunk if child_id.startswith(i + "#")), key=len, default=None)
             if owner is not None and not any(child_id.startswith(o + "#") for o in owners.get(owner, [])):
                 out.append(pk)
+    if 'data_contract_property' in child_types:
+        for start in range(0, len(ids), _CHILD_CHUNK):
+            chunk = ids[start:start + _CHILD_CHUNK]
+            found = db.query(model.id, id_column).filter(
+                type_column == 'data_contract_property',
+                or_(*[id_column.startswith(nested_property_prefix(i), autoescape=True) for i in chunk]),
+            ).all()
+            out.extend(pk for pk, child_id in found
+                       if (parts := parse_nested_property_id(child_id)) and parts[0] in chunk)
     return out
 
 

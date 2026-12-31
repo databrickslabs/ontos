@@ -8,6 +8,7 @@ from src.db_models.semantic_links import EntitySemanticLinkDb
 from src.models.semantic_links import EntitySemanticLink, EntitySemanticLinkCreate, MappingStatus
 from src.models.metric_views import MetricViewFieldLinks, MetricViewLinks
 from src.common.metric_views import metric_view_entity_id
+from src.utils.semantic_property_identity import property_identity_parts, property_entity_id
 from src.repositories.semantic_links_repository import entity_semantic_links_repo
 from src.common.logging import get_logger
 from src.controller.change_log_manager import change_log_manager
@@ -123,9 +124,10 @@ class SemanticLinksManager:
 
             elif entity_type == "data_contract_property":
                 # entity_id is contractId#schemaName#propertyName
-                parts = entity_id.split("#", 2)
-                if len(parts) >= 3:
-                    contract_id, schema_name, property_name = parts[0], parts[1], parts[2]
+                parts = property_identity_parts(entity_id)
+                if parts:
+                    contract_id, schema_name, path = parts
+                    property_name = '.'.join(path)
                     result = self._db.execute(
                         text("SELECT name FROM data_contracts WHERE id = :cid"),
                         {"cid": contract_id}
@@ -199,9 +201,16 @@ class SemanticLinksManager:
 
             elif link.entity_type == 'data_contract_property':
                 # Extract schemaName from entity_id format: {contractId}#{schemaName}#{propertyName}
-                parts = link.entity_id.split('#', 2)
-                if len(parts) >= 2:
-                    schema_entity_id = f"{parts[0]}#{parts[1]}"  # {contractId}#{schemaName}
+                parts = property_identity_parts(link.entity_id)
+                if parts:
+                    contract_id, schema_name, path = parts
+                    if len(path) > 1:
+                        parent_id = property_entity_id(contract_id, schema_name, path[:-1])
+                        parent = by_entity_id.get(parent_id)
+                        if parent and parent.entity_type == 'data_contract_property':
+                            link.parent_entity_id = parent_id
+                            continue
+                    schema_entity_id = f"{contract_id}#{schema_name}"
                     # Look for a data_contract_schema link with this entity_id
                     if schema_entity_id in by_entity_id and by_entity_id[schema_entity_id].entity_type == 'data_contract_schema':
                         link.parent_entity_id = schema_entity_id

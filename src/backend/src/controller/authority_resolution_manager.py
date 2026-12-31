@@ -5100,3 +5100,49 @@ class AuthorityResolutionManager(SearchableAsset):
             "updated_at": relation.updated_at,
             "created_by": relation.created_by,
         }
+
+    def agent_contract(
+        self,
+        db: Session,
+        relation: AuthorityRelationDb,
+        *,
+        caller_is_admin: bool = False,
+        caller_reads_semantic_links: bool = False,
+        caller_can_resolve: bool = True,
+    ) -> dict[str, Any]:
+        """The agent contract of one AR (``GET .../agent-contract``, MCP ``get_agent_contract``).
+
+        Reads the AR as its read model, the business concepts linked to its family and the
+        policy-basis mode the gate applies to it (its own override, else the app setting), then
+        hands them to the pure builder in ``common/authority_agent_contract``.
+
+        ``caller_reads_semantic_links``: the concept links are the semantic-links data, which
+        ``/api/semantic-links/entity/...`` answers only with Read-only on Semantic Models. Without
+        it the links are left out. Fails closed.
+        ``caller_is_admin``: an AR whose chain resolves as the app SP is for an Admin only, as in
+        ``find_authority_for_concept``, so its concept links are left out for anyone else.
+        ``caller_can_resolve``: False for a caller not offered ``resolve_authority`` (a keyless MCP
+        key); the contract then has no resolve stanza, its prompt says so and leaves out the
+        resolve inputs (scope values, request fields).
+        """
+        from src.common.authority_agent_contract import build_agent_contract
+        from src.repositories.semantic_links_repository import entity_semantic_links_repo
+
+        read = self.to_read_dict(db, relation, include_state=False)
+        family_id = getattr(relation, "version_family_id", None) or relation.id
+        app_sp = not caller_is_admin and self._app_sp_in_prerequisite_walk(db, relation) is not None
+        hidden = app_sp or not caller_reads_semantic_links
+        links = [] if hidden else entity_semantic_links_repo.list_for_entity(
+            db, entity_id=family_id, entity_type=ENTITY_TYPE)
+        own = getattr(relation, "authority_basis_enforcement", None)
+        mode = own if own in asettings.BASIS_MODES else asettings.effective(db)["basis_mode"]
+        # A slug resolves to the family's active version, so it is the handle only when this row is
+        # that version. Any other row is pinned by its id: the contract then describes what the
+        # handle reaches.
+        active = self._family_active_version(db, relation)
+        slug = read.get("family_slug")
+        handle = slug if slug and active is not None and active.id == relation.id else relation.id
+        return build_agent_contract(
+            read, concepts=[{"iri": link.iri, "label": link.label} for link in links], basis_mode=mode,
+            handle=handle, concepts_hidden=hidden, caller_can_resolve=caller_can_resolve,
+        )

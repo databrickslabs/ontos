@@ -270,6 +270,45 @@ class GetAuthorityRelationTool(BaseTool):
         return ToolResult(success=True, data=_manager.to_read_dict(ctx.db, relation))
 
 
+class GetAgentContractTool(BaseTool):
+    name = "get_agent_contract"
+    description = (
+        "Get the integration contract of one Authority Relation (ARF): the resolve_authority "
+        "(and find_authority_for_concept) stanzas with their exact arguments and an example call, "
+        "the request fields the AR's rules read, the duties a conditional verdict can carry, the "
+        "cited policy's effect on the verdict, and a prompt fragment that says how to act on each "
+        "verdict. Read-only; records nothing."
+    )
+    parameters = {
+        "ar_id": {"type": "string", "description": "Authority Relation id or slug."},
+    }
+    required_params = ["ar_id"]
+    required_scope = "authority:read"
+    required_permission = (FEATURE_ID, FeatureAccessLevel.READ_ONLY)
+    category = "authority"
+
+    async def execute(self, ctx: ToolContext, **kwargs: Any) -> ToolResult:
+        ar_id = kwargs.get("ar_id")
+        if not ar_id:
+            return ToolResult(success=False, error="ar_id is required")
+        relation = _manager.resolve_relation_ref(ctx.db, ar_id)
+        if not relation:
+            return ToolResult(success=False, error=f"Authority Relation not found: {ar_id}")
+        caller = getattr(ctx, "caller", None)
+        is_admin = bool(caller is not None and caller.has_level(FEATURE_ID, FeatureAccessLevel.ADMIN))
+        reads_links = bool(
+            caller is not None and caller.has_level("semantic-models", FeatureAccessLevel.READ_ONLY))
+        try:
+            contract = await run_in_threadpool(
+                _manager.agent_contract, ctx.db, relation,
+                caller_is_admin=is_admin, caller_reads_semantic_links=reads_links,
+                # A keyless key is not offered resolve_authority (listed_for): no stanza for it.
+                caller_can_resolve=_has_actor(caller))
+        except Exception as e:
+            return ToolResult(success=False, **tool_failure("get_agent_contract", e))
+        return ToolResult(success=True, data=contract)
+
+
 class ComputeDnaCoefficientTool(BaseTool):
     name = "compute_dna_coefficient"
     description = (

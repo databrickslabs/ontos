@@ -17,6 +17,7 @@ import { ArrowLeft, Play, CheckCircle2, FlaskConical, Trash2, AlertCircle, Penci
 import { formatDna } from './authority-resolution';
 import { authorityErrorMessage } from '@/components/authority-resolution/authority-errors';
 import { RelativeDate } from '@/components/common/relative-date';
+import AgentContractDialog from '@/components/authority-resolution/agent-contract-dialog';
 import CreateAuthorityRelationDialog from '@/components/authority-resolution/create-authority-relation-dialog';
 import RequestAuthorityActionDialog from '@/components/authority-resolution/request-authority-action-dialog';
 import AuthorityRelationReview from '@/components/authority-resolution/authority-relation-review';
@@ -295,6 +296,7 @@ export default function AuthorityRelationDetails() {
             <Button variant="outline" size="sm" onClick={() => setTestOpen(true)}>
               <FlaskConical className="h-4 w-4 mr-1" /> {t('details.buttonTest')}
             </Button>
+            <AgentContractDialog relationId={relationId!} />
             <CommentSidebar
               entityType="authority_relation"
               entityId={relationId!}
@@ -315,6 +317,7 @@ export default function AuthorityRelationDetails() {
             <Button variant="outline" size="sm" onClick={() => setTestOpen(true)}>
               <FlaskConical className="h-4 w-4 mr-1" /> {t('details.buttonTest')}
             </Button>
+            <AgentContractDialog relationId={relationId!} />
           </div>
         )}
       </div>

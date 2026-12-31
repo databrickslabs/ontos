@@ -92,6 +92,33 @@ describe('useExploreConcepts system-ontology toggle', () => {
   });
 });
 
+describe('useExploreConcepts relationshipConcepts', () => {
+  it('returns object properties even when the Properties filter hides them', async () => {
+    const item = (iri: string, extra: Record<string, unknown>) => ({ iri, label: iri, source_context: 'my-scheme', ...extra });
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () =>
+        String(url).includes('concepts-grouped')
+          ? {
+              grouped_concepts: {
+                'my-scheme': [
+                  item('urn:booking', { concept_type: 'class' }),
+                  item('urn:booked-by', { concept_type: 'property', property_type: 'object', domain: 'urn:booking', range: 'urn:customer' }),
+                  item('urn:start-date', { concept_type: 'property', property_type: 'datatype' }),
+                ],
+              },
+            }
+          : {},
+    }));
+
+    const { result } = renderHook(() => useExploreConcepts());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.filteredConcepts.map((c) => c.iri)).toEqual(['urn:booking']);
+    expect(result.current.relationshipConcepts.map((c) => c.iri)).toEqual(['urn:booked-by']);
+  });
+});
+
 describe('useExploreConcepts system-ontology toggle in Simple mode', () => {
   const payload = (includeSystem: boolean) => ({
     grouped_concepts: {

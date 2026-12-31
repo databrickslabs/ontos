@@ -270,7 +270,8 @@
       "cloneForEditing": "Zum Bearbeiten klonen",
       "createNewVersion": "Neue Version erstellen",
       "editMetadata": "Metadaten bearbeiten",
-      "exportOdcs": "ODCS exportieren"
+      "exportOdcs": "ODCS exportieren",
+      "compliance": "Compliance"
     },
     "banners": {
       "personalDraftTitle": "Persönlicher Entwurf",
@@ -497,6 +498,8 @@
       "certifyFailedGeneric": "Zertifizierung fehlgeschlagen",
       "publishScopeUpdateFailed": "Aktualisierung des Veröffentlichungsumfangs fehlgeschlagen",
       "publishScopeFailed": "Veröffentlichungsumfang konnte nicht festgelegt werden",
+      "complianceIncomplete": "Veröffentlichung nicht möglich: Pflichtfelder der Compliance fehlen: {{missing}}.",
+      "complianceIncompleteReactivate": "Der Vertrag kann nicht reaktiviert werden: Pflichtfelder der Compliance fehlen: {{missing}}.",
       "deleteFailed": "Löschen fehlgeschlagen",
       "failedToDelete": "Löschen fehlgeschlagen",
       "failedToUpdate": "Aktualisierung fehlgeschlagen",
@@ -539,6 +542,9 @@
   "domainErrors": {
     "invalidDomainIdentifier": "{{field}} ist leer: Senden Sie eine Domain-ID oder lassen Sie das Feld weg, um die Domains des Vertrags zu behalten.",
     "primaryDomainNotInDomains": "Die Domain {{primaryDomainId}} gehört nicht zu den Domains des Vertrags und kann daher nicht die primäre Domain sein."
+  },
+  "customPropertyErrors": {
+    "reservedCustomProperty": "Die benutzerdefinierte Eigenschaft {{property}} ist reserviert: Nur ein ODCS-Import schreibt sie."
   },
   "createInline": {
     "title": "Neuen Vertrag erstellen",

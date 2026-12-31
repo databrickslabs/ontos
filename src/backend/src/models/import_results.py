@@ -64,6 +64,7 @@ class ImportItemResult(BaseModel):
             "compliance_values_unmatched {count, referenceIds}, compliance_values_not_owner "
             "{count}, compliance_values_no_permission {count}, compliance_values_too_large "
             "{maxKeys, maxKb}, compliance_values_not_stored {count}, "
+            "compliance_values_unmatched_too_large {count, maxKeys, maxKb}, "
             "or a lifecycle or status code"
         ),
     )

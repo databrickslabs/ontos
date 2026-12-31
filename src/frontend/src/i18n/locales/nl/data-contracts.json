@@ -270,7 +270,8 @@
       "cloneForEditing": "Klonen om te bewerken",
       "createNewVersion": "Nieuwe versie aanmaken",
       "editMetadata": "Metadata bewerken",
-      "exportOdcs": "ODCS exporteren"
+      "exportOdcs": "ODCS exporteren",
+      "compliance": "Compliance"
     },
     "banners": {
       "personalDraftTitle": "Persoonlijk concept",
@@ -497,6 +498,8 @@
       "certifyFailedGeneric": "Certificeren mislukt",
       "publishScopeUpdateFailed": "Bijwerken van publicatiescope mislukt",
       "publishScopeFailed": "Instellen van publicatiescope mislukt",
+      "complianceIncomplete": "Publiceren niet mogelijk: verplichte compliancevelden ontbreken: {{missing}}.",
+      "complianceIncompleteReactivate": "Het contract kan niet opnieuw worden geactiveerd: verplichte compliancevelden ontbreken: {{missing}}.",
       "deleteFailed": "Verwijderen mislukt",
       "failedToDelete": "Verwijderen mislukt",
       "failedToUpdate": "Bijwerken mislukt",
@@ -539,6 +542,9 @@
   "domainErrors": {
     "invalidDomainIdentifier": "{{field}} is leeg: stuur een domein-id mee of laat het veld weg om de domeinen van het contract te behouden.",
     "primaryDomainNotInDomains": "Domein {{primaryDomainId}} is geen van de domeinen van het contract en kan dus niet het primaire domein zijn."
+  },
+  "customPropertyErrors": {
+    "reservedCustomProperty": "De aangepaste eigenschap {{property}} is gereserveerd: alleen een ODCS-import schrijft deze."
   },
   "createInline": {
     "title": "Nieuw contract aanmaken",

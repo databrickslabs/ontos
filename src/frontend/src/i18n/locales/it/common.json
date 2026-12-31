@@ -911,6 +911,8 @@
     "compliance_values_too_large": "Importato senza i suoi valori di conformità: la voce supera il limite di {{maxKeys}} campi o {{maxKb}} KB.",
     "compliance_values_not_stored_one": "Importato, ma il suo valore di conformità non è stato salvato. I log del server contengono i dettagli.",
     "compliance_values_not_stored_other": "Importato, ma i suoi {{count}} valori di conformità non sono stati salvati. I log del server contengono i dettagli.",
+    "compliance_values_unmatched_too_large_one": "Importato, ma {{count}} valore di conformità non è stato né scritto né conservato: supera il limite di {{maxKeys}} campi o {{maxKb}} KB.",
+    "compliance_values_unmatched_too_large_other": "Importato, ma {{count}} valori di conformità non sono stati né scritti né conservati: insieme superano il limite di {{maxKeys}} campi o {{maxKb}} KB.",
     "status": {
       "created": "Creato",
       "skipped": "Saltato",

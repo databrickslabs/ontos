@@ -41,6 +41,12 @@ describe('the import notes of compliance values', () => {
     ['compliance_values_not_stored', { count: 3 },
       'Imported, but its 3 compliance values could not be stored. The server logs have the '
       + 'details.'],
+    ['compliance_values_unmatched_too_large', { count: 1, maxKeys: 200, maxKb: 64 },
+      'Imported, but 1 compliance value was neither written nor kept: it is over the limit '
+      + 'of 200 fields or 64 KB.'],
+    ['compliance_values_unmatched_too_large', { count: 202, maxKeys: 200, maxKb: 64 },
+      'Imported, but 202 compliance values were neither written nor kept: together they are '
+      + 'over the limit of 200 fields or 64 KB.'],
   ])('translates %s', (code, params, text) => {
     expect(importItemLine({ ...created, message: 'fallback', code, params }, i18n.t))
       .toBe(`• Orders: ${text}`);

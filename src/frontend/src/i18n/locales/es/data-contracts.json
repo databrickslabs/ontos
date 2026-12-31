@@ -270,7 +270,8 @@
       "cloneForEditing": "Clonar para editar",
       "createNewVersion": "Crear nueva versión",
       "editMetadata": "Editar metadatos",
-      "exportOdcs": "Exportar ODCS"
+      "exportOdcs": "Exportar ODCS",
+      "compliance": "Cumplimiento"
     },
     "banners": {
       "personalDraftTitle": "Borrador personal",
@@ -497,6 +498,8 @@
       "certifyFailedGeneric": "Error al certificar",
       "publishScopeUpdateFailed": "Error al actualizar el ámbito de publicación",
       "publishScopeFailed": "Error al establecer el ámbito de publicación",
+      "complianceIncomplete": "No se puede publicar: faltan campos de cumplimiento obligatorios: {{missing}}.",
+      "complianceIncompleteReactivate": "No se puede reactivar el contrato: faltan campos de cumplimiento obligatorios: {{missing}}.",
       "deleteFailed": "Error al eliminar",
       "failedToDelete": "Error al eliminar",
       "failedToUpdate": "Error al actualizar",
@@ -539,6 +542,9 @@
   "domainErrors": {
     "invalidDomainIdentifier": "{{field}} está vacío: envíe el id de un dominio u omita el campo para mantener los dominios del contrato.",
     "primaryDomainNotInDomains": "El dominio {{primaryDomainId}} no es uno de los dominios del contrato, por lo que no puede ser el dominio principal."
+  },
+  "customPropertyErrors": {
+    "reservedCustomProperty": "La propiedad personalizada {{property}} está reservada: solo una importación ODCS la escribe."
   },
   "createInline": {
     "title": "Crear nuevo contrato",

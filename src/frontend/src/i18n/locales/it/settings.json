@@ -1861,7 +1861,8 @@
       "actions": "Azioni"
     },
     "entityTypes": {
-      "data_product": "Data product"
+      "data_product": "Data product",
+      "data_contract": "Contratti dati"
     },
     "status": {
       "active": "Attivo",

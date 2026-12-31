@@ -43,7 +43,8 @@ class _FakeEvaluator:
     def __init__(self):
         self.calls = []
 
-    def evaluate(self, db, *, entity_type, entity_id, persist=True, evaluated_by=None):
+    def evaluate(self, db, *, entity_type, entity_id, persist=True, evaluated_by=None,
+                 uc_rows=None):
         self.calls.append((entity_id, evaluated_by))
         return _Report(1)
 

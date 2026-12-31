@@ -7,22 +7,51 @@ import json
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from sqlalchemy.orm import Session
 
 from src.common.api_errors import CodedValueError
+from src.common.compliance_dsl import (
+    UNKNOWN,
+    ASTNode,
+    BinaryOp,
+    CaseExpression,
+    Evaluator,
+    FunctionCall,
+    PropertyAccess,
+    TokenType,
+    UnaryOp,
+    parse_assert_expression,
+)
 from src.common.logging import get_logger
 from src.common.run_identity import RunIdentity
+from src.common.uc_table_enrichment import (
+    COLUMN_TAG_FUNCTIONS,
+    COLUMN_TAGS,
+    LINEAGE,
+    REASON_DISABLED,
+    REASON_NO_WAREHOUSE,
+    REASON_QUERY_FAILED,
+    TAGS,
+    UNAVAILABLE_KEY,
+    CatalogRows,
+    WarehouseSqlRunner,
+    fields_read,
+    mark_unavailable,
+    unavailable_fields_read,
+)
 from src.controller.entity_dict_builder import (
     SNAPSHOT_UC_TABLE_KEY,
     UC_TABLE_FIELDS,
+    UC_TABLE_READ,
     UC_TABLE_UNAUTHENTICATED,
     build_asset_dict,
     build_data_product_dict,
     build_data_contract_dict,
     build_authority_relation_dict,
 )
+from src.models.tags import TAG_NAMESPACE_SEPARATOR
 from src.models.maturity import (
     MaturityReport,
     MaturityNotice,
@@ -61,6 +90,45 @@ _UC_FIELD_IN_RULE = re.compile(
     r"\.(" + "|".join(sorted(UC_TABLE_FIELDS, key=len, reverse=True)) + r")\b"
 )
 
+# Field groups of a UC table that come from the system tables (``uc_table_enrichment``);
+# key columns stay on the table listing's ``tables.get`` and are not read here
+UC_DATA_GROUPS = frozenset((TAGS, COLUMN_TAGS, LINEAGE))
+# The entity fields of those groups, and the group each is read with
+_UC_DATA_FIELD_GROUP = {
+    'tags': TAGS,
+    # Counted on the merged tags (``_merge_uc_view``), so they need the table's tags too
+    'tag_count': TAGS,
+    'has_tags': TAGS,
+    'column_tags': COLUMN_TAGS,
+    'upstream_count': LINEAGE,
+    'downstream_count': LINEAGE,
+}
+UC_DATA_FIELDS = frozenset(_UC_DATA_FIELD_GROUP)
+# The fields derived from ``tags``: set with it, and missing when it is
+_TAG_COUNT_FIELDS = frozenset(('tag_count', 'has_tags'))
+# The tag fields an asset has of its own (they read its own tags when the table's aren't)
+_TAG_FIELDS = _TAG_COUNT_FIELDS | {'tags'}
+# Not-evaluated codes of a gate on those fields, by why they are missing (the UI translates them)
+UC_DATA_CODES = {
+    REASON_DISABLED: 'maturity_uc_data_disabled',
+    REASON_NO_WAREHOUSE: 'maturity_uc_data_no_warehouse',
+}
+UC_DATA_UNAVAILABLE_CODE = 'maturity_uc_data_unavailable'
+_SETTLED_READ_REASONS = frozenset((REASON_DISABLED, REASON_NO_WAREHOUSE))
+# Codes of a configuration state (the setting is off, no warehouse is configured): they stay
+# until an admin changes it, so a gate with one is a certain "not met", not an uncertain read
+UC_DATA_SETTLED_CODES = frozenset((UC_DATA_CODES[REASON_DISABLED],
+                                   UC_DATA_CODES[REASON_NO_WAREHOUSE]))
+_UC_DATA_MESSAGES = {
+    'maturity_uc_data_disabled': "Tags, column tags and lineage of table {tableName} aren't "
+                                 "read for maturity gates on this deployment, so the gate isn't "
+                                 "met.",
+    'maturity_uc_data_no_warehouse': "No SQL warehouse is configured, so the tags and lineage of "
+                                     "table {tableName} can't be read for the gate.",
+    'maturity_uc_data_unavailable': "The tags and lineage of table {tableName} could not be read "
+                                    "from Unity Catalog, so the gate isn't evaluated.",
+}
+
 
 class MaturityUcAuthenticationError(CodedValueError):
     """Unity Catalog refused the token the evaluation reads with (expired or revoked)."""
@@ -78,6 +146,258 @@ class MaturityUcAuthenticationError(CodedValueError):
 def _default_workspace_client():
     from src.common.workspace_client import get_workspace_client
     return get_workspace_client()
+
+
+def uc_data_config() -> Tuple[bool, str]:
+    """Whether asset gates read the UC tags and lineage (``MATURITY_UC_DATA_ENABLED``), and
+    the SQL warehouse they are read through ('' when none is configured)."""
+    from src.common.config import get_settings
+    try:
+        settings = get_settings()
+    except Exception:
+        logger.warning("Settings unavailable; asset gates don't read Unity Catalog tags or lineage")
+        return False, ""
+    return bool(settings.MATURITY_UC_DATA_ENABLED), (settings.DATABRICKS_WAREHOUSE_ID or "").strip()
+
+
+def uc_data_groups(levels: Iterable[Any]) -> Set[str]:
+    """The UC data groups (tags, column tags, lineage) that the gates of ``levels`` read.
+
+    Only these are loaded: a level set that reads none reads no system table.
+    """
+    groups: Set[str] = set()
+    for level in levels:
+        for gate in level.gates or []:
+            if gate.compliance_policy is not None:
+                groups |= {_UC_DATA_FIELD_GROUP[f]
+                           for f in _assert_fields(gate.compliance_policy.rule) & UC_DATA_FIELDS}
+    return groups & UC_DATA_GROUPS
+
+
+def _assert_ast(rule: Optional[str]) -> Optional[ASTNode]:
+    """The rule's ASSERT, parsed as the gate itself is evaluated (None when it doesn't parse)."""
+    try:
+        return parse_assert_expression(rule or "")
+    except Exception:
+        return None
+
+
+def _assert_fields(rule: Optional[str]) -> Set[str]:
+    """The entity fields the rule's ASSERT reads (none when the rule doesn't parse)."""
+    return fields_read(_assert_ast(rule))
+
+
+def _uc_data_notice(reason: str, table_name: Optional[str]) -> MaturityNotice:
+    """Why a gate's UC data are missing: a coded notice naming the table."""
+    code = UC_DATA_CODES.get(reason, UC_DATA_UNAVAILABLE_CODE)
+    return MaturityNotice(
+        code=code,
+        message=_UC_DATA_MESSAGES[code].format(tableName=table_name),
+        params={"tableName": table_name},
+    )
+
+
+def _gate_notice(
+    rule: Optional[str], entity: Dict[str, Any], uc_notice: Optional[MaturityNotice],
+    uc_data_on: bool, tags_notice: Optional[MaturityNotice] = None,
+) -> Tuple[Optional[MaturityNotice], Set[str]]:
+    """Why a gate may lack UC fields, and the fields whose value is open.
+
+    The table's own fields (and, when the UC data setting is on, its tags and
+    lineage) depend on the table being readable: when it isn't, ``uc_notice`` says so
+    and they are all open. Otherwise a UC data field that wasn't loaded gives its
+    reason: open after a failed read, which the next one may give; read as null (no
+    open field) for a configuration state (``UC_DATA_SETTLED_CODES``).
+
+    ``tags_notice`` is the one ``_add_uc_data`` returned when a configuration state kept the
+    table's tags unread: they leave the asset's fields unmarked (its own tags are the tags),
+    and a gate on them that isn't met gets the notice's code, as a column tag gate does.
+
+    The notice is returned whenever the rule reads such a field; ``evaluate`` keeps it
+    only where it explains the result (``_gate_outcome``).
+    """
+    fields = _assert_fields(rule)
+    table_fields = UC_DATA_FIELDS if uc_data_on else UC_DATA_FIELDS - _TAG_FIELDS
+    if uc_notice is not None and (_UC_FIELD_IN_RULE.search(rule or "") or fields & table_fields):
+        return uc_notice, set(UC_TABLE_FIELDS) | table_fields
+    # A field derived from the tags is missing when they are (marked under ``tags``)
+    unavailable = unavailable_fields_read(entity, sorted(UC_DATA_FIELDS))
+    if tags_notice is not None and "tags" not in unavailable:
+        reason = next(r for r, code in UC_DATA_CODES.items() if code == tags_notice.code)
+        unavailable["tags"] = {"reason": reason}
+    if "tags" in unavailable:
+        unavailable.update({f: unavailable["tags"] for f in _TAG_COUNT_FIELDS})
+    missing = {f: unavailable[f] for f in fields & UC_DATA_FIELDS if f in unavailable}
+    if not missing:
+        return None, set()
+    open_fields = {f for f, m in missing.items() if m["reason"] not in _SETTLED_READ_REASONS}
+    first = sorted(open_fields or missing)[0]
+    return _uc_data_notice(missing[first]["reason"], entity.get("uc_table_name")), open_fields
+
+
+def _gate_outcome(
+    rule: Optional[str], entity: Dict[str, Any], passed: bool, errored: bool,
+    notice: Optional[MaturityNotice], open_fields: Set[str],
+) -> Tuple[bool, bool, Optional[MaturityNotice], bool]:
+    """``(passed, errored, notice, certain)`` of a gate evaluated with its missing UC
+    fields read as null (``passed``, ``errored``).
+
+    A configuration state keeps the fields null until an admin changes it: the result
+    stands, and the notice only says why a gate isn't met. A failed read leaves fields
+    open: the result stands when no value of them could change it, else the gate is
+    not evaluated (uncertain) and keeps the notice.
+    """
+    if notice is None:
+        return passed, errored, None, True
+    if not open_fields:
+        if passed:
+            return True, False, None, True
+        return False, False, notice, True
+    if _open_verdict(rule, entity, open_fields) is passed:
+        return passed, errored, None, True
+    return False, False, notice, False
+
+
+class _OpenFieldsEvaluator(Evaluator):
+    """Evaluates an ASSERT whose ``open_fields`` could hold any value: what reads them
+    is UNKNOWN, combined with Kleene logic (``UNKNOWN OR TRUE`` is TRUE); the other
+    fields keep the general DSL semantics.
+
+    An open ``tags`` is the asset's own tags plus the table's unread ones: ``HAS_TAG``
+    of an own tag is TRUE, any other tag read is UNKNOWN (the table's value wins).
+    """
+
+    def __init__(self, obj: Dict[str, Any], open_fields: Set[str]):
+        super().__init__(obj)
+        self.open_fields = open_fields
+
+    def evaluate(self, node: ASTNode) -> Any:
+        if isinstance(node, PropertyAccess) and node.property in self.open_fields:
+            return UNKNOWN
+        return super().evaluate(node)
+
+    def evaluate_function(self, node: FunctionCall) -> Any:
+        args = [self.evaluate(a) for a in node.args]
+        if any(a is UNKNOWN for a in args):
+            return UNKNOWN
+        if "tags" in self.open_fields and node.name == "HAS_TAG":
+            return True if args and args[0] in (self.obj.get("tags") or {}) else UNKNOWN
+        if "tags" in self.open_fields and node.name == "TAG":
+            return UNKNOWN
+        if "column_tags" in self.open_fields and node.name in COLUMN_TAG_FUNCTIONS:
+            return UNKNOWN
+        return super().evaluate_function(node)
+
+    def evaluate_unary_op(self, node: UnaryOp) -> Any:
+        if node.op == TokenType.NOT and self.evaluate(node.operand) is UNKNOWN:
+            return UNKNOWN
+        return super().evaluate_unary_op(node)
+
+    def evaluate_binary_op(self, node: BinaryOp) -> Any:
+        if node.op in (TokenType.AND, TokenType.OR):
+            return self._kleene(node.op, node)
+        left, right = self.evaluate(node.left), self.evaluate(node.right)
+        if left is UNKNOWN or right is UNKNOWN or (
+                isinstance(right, list) and any(v is UNKNOWN for v in right)):
+            return UNKNOWN
+        return super().evaluate_binary_op(node)
+
+    def evaluate_case(self, node: CaseExpression) -> Any:
+        subject = self.evaluate(node.subject) if node.subject else None
+        if subject is UNKNOWN:
+            return UNKNOWN
+        for condition, result in node.when_clauses:
+            value = self.evaluate(condition)
+            if value is UNKNOWN:
+                return UNKNOWN
+            if (subject == value) if node.subject else value:
+                return self.evaluate(result)
+        return self.evaluate(node.else_clause) if node.else_clause else None
+
+
+def _open_verdict(rule: Optional[str], entity: Dict[str, Any],
+                  open_fields: Set[str]) -> Optional[bool]:
+    """The rule's result whatever its ``open_fields`` hold, or None when they could change
+    it (or it can't be told: an evaluation error counts as could)."""
+    ast = _assert_ast(rule)
+    if ast is None:
+        return None
+    try:
+        result = _OpenFieldsEvaluator(entity, open_fields).evaluate(ast)
+        return None if result is UNKNOWN else bool(result)
+    except Exception:
+        return None
+
+
+def _uc_table_view(entity: Dict[str, Any]) -> Dict[str, Any]:
+    """The table entity ``uc_table_enrichment`` reads for an asset's UC table.
+
+    ``columns`` holds copies of the asset's columns: the column tags are set on them,
+    and ``_merge_uc_view`` merges them into the asset's own.
+    """
+    catalog, schema, name = str(entity["uc_table_name"]).split(".")
+    return {
+        "catalog": catalog,
+        "schema": schema,
+        "name": name,
+        "full_name": entity["uc_table_name"],
+        "columns": [dict(c) for c in entity.get("columns") or []],
+    }
+
+
+def _merge_uc_view(entity: Dict[str, Any], view: Dict[str, Any], groups: Set[str]) -> None:
+    """Copy the fields of ``groups`` from the table view to the asset entity.
+
+    The asset keeps its own assigned tags: ``tags`` is the union, the table's tags
+    winning on a name both have, and ``tag_count`` / ``has_tags`` count its distinct tags. A
+    group that couldn't be read is marked unavailable, except the table's tags when a
+    configuration state keeps them unread (no warehouse): the asset's own tags are then
+    the tags, and ``_add_uc_data`` says so.
+    """
+    unavailable = view.get(UNAVAILABLE_KEY) or {}
+    for field, group in _UC_DATA_FIELD_GROUP.items():
+        if group not in groups or field in _TAG_COUNT_FIELDS:
+            # The tag counts are set with the tags
+            continue
+        if field in unavailable:
+            if field == "tags" and unavailable[field]["reason"] in _SETTLED_READ_REASONS:
+                continue
+            entity.setdefault(UNAVAILABLE_KEY, {})[field] = unavailable[field]
+        elif field == "tags":
+            own = entity.get("tags") or {}
+            entity["tags"] = {**own, **view["tags"]}
+            # The asset's own assignments plus the table's tags it doesn't have
+            entity["tag_count"] = (entity.get("tag_count") or 0) + len(
+                _tags_not_own(view["tags"], own))
+            entity["has_tags"] = entity["tag_count"] > 0
+        elif field == "column_tags":
+            _merge_column_tags(entity, view)
+        else:
+            entity[field] = view[field]
+
+
+def _tags_not_own(table_tags: Dict[str, Any], own: Dict[str, Any]) -> Set[str]:
+    """The table's tag names that are none of the asset's own tags.
+
+    ``own`` is keyed as ``tag_values`` keys it: each tag by its fully qualified name, and
+    by its name when unambiguous. A table tag matches an own tag by either.
+    """
+    own_names = set(own) | {
+        key.split(TAG_NAMESPACE_SEPARATOR, 1)[1]
+        for key in own if TAG_NAMESPACE_SEPARATOR in key
+    }
+    return {name for name in table_tags if name not in own_names}
+
+
+def _merge_column_tags(entity: Dict[str, Any], view: Dict[str, Any]) -> None:
+    """Add the table's column tags to the asset's columns (the view's copies, in the same
+    order), keeping what else each column holds; ``column_tags`` maps each column to them.
+    """
+    column_tags: Dict[Any, Dict[str, Any]] = {}
+    for own, read in zip(entity.get("columns") or [], view.get("columns") or []):
+        own["tags"] = {**(own.get("tags") or {}), **(read.get("tags") or {})}
+        column_tags[own.get("name")] = own["tags"]
+    entity["column_tags"] = column_tags
 
 
 class MaturityEvaluator:
@@ -114,6 +434,65 @@ class MaturityEvaluator:
             return build_asset_dict(db, entity_id, get_workspace_client=self._get_client)
         return _ENTITY_DICT_BUILDERS[entity_type](db, entity_id)
 
+    def load_catalog_rows(
+        self, catalog: str, schemas: Iterable[str], groups: Iterable[str],
+    ) -> CatalogRows:
+        """The SQL groups of the tables of one catalog, read through the SQL warehouse.
+
+        A bulk run calls it once per catalog chunk and passes the result to each asset
+        (``uc_rows``); an evaluation without one calls it for its own table. With no
+        warehouse configured, or no workspace client, every group is unavailable.
+        """
+        _, warehouse_id = uc_data_config()
+        runner = None
+        if warehouse_id:
+            try:
+                ws = self._get_client()
+            except Exception:
+                logger.warning("Workspace client unavailable for the UC data of catalog %s",
+                               catalog, exc_info=True)
+                ws = None
+            if ws is not None:
+                runner = WarehouseSqlRunner(ws, warehouse_id)
+        return CatalogRows(
+            catalog, schemas, groups, runner,
+            unavailable_reason=REASON_NO_WAREHOUSE if not warehouse_id else REASON_QUERY_FAILED,
+        )
+
+    def _add_uc_data(
+        self, entity: Dict[str, Any], groups: Set[str], uc_rows: Optional[CatalogRows],
+    ) -> Optional[MaturityNotice]:
+        """Add the tags, column tags and lineage of an asset's UC table (``groups``).
+
+        Only for a table that was read: the fields are about it. With the setting off,
+        column tags and lineage are marked unavailable (``disabled``) and the tags stay
+        the asset's own. ``uc_rows`` is the catalog's rows from a bulk run; without
+        it, or when they don't cover the table or ``groups``, the table's own statements
+        are sent. Returns the notice that the table's tags were not read because of a
+        configuration state, else None.
+        """
+        if not groups or entity.get("uc_table_status") != UC_TABLE_READ:
+            return None
+        uc_data_on, _ = uc_data_config()
+        if not uc_data_on:
+            for group in (COLUMN_TAGS, LINEAGE):
+                if group in groups:
+                    mark_unavailable([entity], group, REASON_DISABLED)
+            return None
+        view = _uc_table_view(entity)
+        if uc_rows is None or not uc_rows.covers(view["catalog"], view["schema"], groups):
+            # No run rows, or rows that don't hold this table (it moved during the run) or
+            # these groups (a gate edited during the run): the table's own are read
+            uc_rows = self.load_catalog_rows(view["catalog"], {view["schema"]}, groups)
+        uc_rows.apply([view])
+        _merge_uc_view(entity, view, groups)
+        if TAGS not in groups:
+            return None
+        missing = (view.get(UNAVAILABLE_KEY) or {}).get("tags")
+        if missing and missing["reason"] in _SETTLED_READ_REASONS:
+            return _uc_data_notice(missing["reason"], view["full_name"])
+        return None
+
     def evaluate(
         self,
         db: Session,
@@ -122,6 +501,7 @@ class MaturityEvaluator:
         entity_id: str,
         persist: bool = True,
         evaluated_by: Optional[str] = None,
+        uc_rows: Optional[CatalogRows] = None,
     ) -> Optional[MaturityReport]:
         """Evaluate maturity for an entity.
 
@@ -129,6 +509,10 @@ class MaturityEvaluator:
         ``UnsupportedMaturityAssetTypeError`` for an asset that isn't a table
         or a view, and ``MaturityUcAuthenticationError`` (before storing anything)
         when built with ``stop_on_uc_auth_failure`` and Unity Catalog refuses the token.
+
+        ``uc_rows``: the tags, column tags and lineage of the asset's catalog, read once
+        by a bulk run for all its assets; None reads the asset's own (at most one
+        statement per group).
         """
         if entity_type not in _ENTITY_DICT_BUILDERS and entity_type != "Asset":
             logger.warning("No entity dict builder for type: %s", entity_type)
@@ -140,12 +524,6 @@ class MaturityEvaluator:
         if (self._stop_on_uc_auth_failure
                 and entity_dict.get("uc_table_status") == UC_TABLE_UNAUTHENTICATED):
             raise MaturityUcAuthenticationError(entity_dict.get("uc_table_name"))
-
-        if persist and entity_type == "Asset":
-            # Two evaluations of one asset (two quick edits) run one after the other:
-            # the second reads the snapshot the first stored, so it can't fire the same
-            # change. Taken after the dict is built, so the lock doesn't span the UC read.
-            _lock_asset_row(db, entity_id)
 
         entity_name = entity_dict.get("name")
         uc_notice = _uc_notice(entity_dict)
@@ -162,13 +540,31 @@ class MaturityEvaluator:
                 notices=[uc_notice] if uc_notice else [],
             )
 
+        uc_data_on = entity_type == "Asset" and uc_data_config()[0]
+        tags_notice = None
+        if entity_type == "Asset":
+            tags_notice = self._add_uc_data(entity_dict, uc_data_groups(levels), uc_rows)
+
+        if persist and entity_type == "Asset":
+            # Two evaluations of one asset (two quick edits) run one after the other:
+            # the second reads the snapshot the first stored, so it can't fire the same
+            # change. Taken after the dict and its UC data are read, so the lock spans
+            # neither the table read nor the warehouse statements.
+            _lock_asset_row(db, entity_id)
+
         level_results = []
         achieved_order = None
         achieved_name = None
         total_gates_passed = 0
         total_gates = 0
+        # Why the gates that couldn't be evaluated on UC fields couldn't be (a table or a
+        # UC data notice), in the order they ran; the report shows each once
+        entity_notices: List[MaturityNotice] = [uc_notice] if uc_notice else []
+        if tags_notice is not None:
+            entity_notices.append(tags_notice)
         # A required gate on UC table fields ran while the table couldn't be read
         uc_gate_ran = False
+        uncertain_notice: Optional[MaturityNotice] = None
         # Levels whose result doesn't depend on UC fields, from the first level up
         prefix_len = 0
         prefix_order = None
@@ -204,12 +600,18 @@ class MaturityEvaluator:
                 passed, message, errored = self._evaluate_gate(
                     policy.rule, entity_dict, policy_name=policy.name,
                 )
-                uses_uc_fields = bool(uc_notice) and bool(
-                    _UC_FIELD_IN_RULE.search(policy.rule or "")
-                )
-                if uses_uc_fields:
-                    # Its result was computed on missing fields: not evaluated, not passed
-                    passed, errored = False, False
+                notice, open_fields = _gate_notice(
+                    policy.rule, entity_dict, uc_notice, uc_data_on, tags_notice)
+                # Evaluated with the missing fields as null. A settled state makes that a
+                # certain result; a failed read is uncertain (not evaluated, keeping the
+                # stored level, as an unreadable table does) where the fields could change it
+                passed, errored, notice, certain = _gate_outcome(
+                    policy.rule, entity_dict, passed, errored, notice, open_fields)
+                uses_uc_fields = not certain
+                if uses_uc_fields and all(n.code != notice.code for n in entity_notices):
+                    entity_notices.append(notice)
+                if uses_uc_fields and gate.required:
+                    uncertain_notice = uncertain_notice or notice
                 uc_gate_ran = uc_gate_ran or (uses_uc_fields and gate.required)
                 level_uses_uc = level_uses_uc or (uses_uc_fields and gate.required)
                 if passed:
@@ -220,7 +622,6 @@ class MaturityEvaluator:
 
                 # A gate on UC fields the table couldn't provide says so with a
                 # code, instead of a plain "value is null".
-                notice = uc_notice if uses_uc_fields else None
                 if notice is None and errored:
                     # The error itself stays in the server log
                     notice = MaturityNotice(
@@ -279,7 +680,7 @@ class MaturityEvaluator:
             levels=level_results,
             evaluated_at=now,
             evaluated_by=evaluated_by,
-            notices=[uc_notice] if uc_notice else [],
+            notices=list(entity_notices),
         )
 
         if uc_gate_ran:
@@ -293,10 +694,10 @@ class MaturityEvaluator:
             report.gates_passed = sum(1 for lr in report.levels for gr in lr.gates if gr.passed)
             report.achieved_level_order = prefix_order
             report.achieved_level_name = prefix_name
-            report.notices = [uc_notice]
+            report.notices = list(entity_notices)
             if not blocker_certain:
                 # The table could take the asset higher
-                report.notices.append(_partial_notice(uc_notice))
+                report.notices.append(_partial_notice(uncertain_notice))
             achieved_order = prefix_order
             achieved_name = prefix_name
             if not persist:
@@ -313,8 +714,8 @@ class MaturityEvaluator:
             )
             if not (blocker_certain or certain_rise):
                 logger.warning(
-                    "Maturity of %s %s not updated: its UC table could not be read (%s)",
-                    entity_type, entity_id, uc_notice.code,
+                    "Maturity of %s %s not updated: its UC data could not be read (%s)",
+                    entity_type, entity_id, uncertain_notice.code,
                 )
                 return report
 

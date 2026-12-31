@@ -158,3 +158,55 @@ describe('MaturityPanel result that is not stored', () => {
     expect(screen.queryByTestId('maturity-not-stored')).not.toBeInTheDocument();
   });
 });
+
+describe('MaturityPanel gate whose UC tags or lineage are not read (#2018)', () => {
+  const CODES = [
+    'maturity_uc_data_disabled',
+    'maturity_uc_data_no_warehouse',
+    'maturity_uc_data_unavailable',
+  ];
+  const LOCALES = ['en', 'pt', 'es', 'fr', 'it', 'de', 'nl', 'ja'];
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await i18n.changeLanguage('en');
+  });
+
+  it.each(LOCALES.flatMap((lng) => CODES.map((code) => [lng, code])))(
+    'has text for %s in %s with the table name',
+    (lng, code) => {
+      const text = i18n.getFixedT(lng)(`data-products:maturityGateCodes.${code}`, {
+        tableName: 'main.sales.orders',
+      });
+
+      expect(text).not.toBe(`data-products:maturityGateCodes.${code}`);
+      expect(text).toContain('main.sales.orders');
+    },
+  );
+
+  it('shows the German text of a gate that was not evaluated', async () => {
+    const gate = REPORT.levels[0].gates[0];
+    const saved = {
+      passed: gate.passed, message: gate.message, message_code: gate.message_code,
+      message_params: gate.message_params,
+    };
+    Object.assign(gate, {
+      passed: false,
+      evaluated: false,
+      message: 'No SQL warehouse is configured',
+      message_code: 'maturity_uc_data_no_warehouse',
+      message_params: { tableName: 'main.sales.orders' },
+    });
+    try {
+      await renderPanel('de');
+      expect(await screen.findByText(
+        'Es ist kein SQL-Warehouse konfiguriert, daher können die Tags und die Lineage '
+        + 'der Tabelle main.sales.orders für das Gate nicht gelesen werden.',
+      )).toBeInTheDocument();
+      expect(screen.queryByText('No SQL warehouse is configured')).not.toBeInTheDocument();
+    } finally {
+      Object.assign(gate, saved);
+      delete gate.evaluated;
+    }
+  });
+});

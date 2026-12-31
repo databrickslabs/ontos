@@ -1036,7 +1036,10 @@
     "maturity_uc_table_unreadable": "テーブル {{tableName}} は Unity Catalog から読み取れないため、そのフィールドは不足しています。",
     "maturity_uc_table_read_failed": "テーブル {{tableName}} を Unity Catalog から読み取れなかったため、フィールドがありません。",
     "maturity_gate_error": "ゲート {{gateName}} を評価できませんでした。詳細はサーバーログにあります。",
-    "maturity_level_partial": "このレベルはテーブル {{tableName}} を必要としないゲートだけで判定しています。アセットはより高いレベルに達している可能性があります。"
+    "maturity_level_partial": "このレベルはテーブル {{tableName}} を必要としないゲートだけで判定しています。アセットはより高いレベルに達している可能性があります。",
+    "maturity_uc_data_disabled": "このデプロイメントではマチュリティゲートがテーブル {{tableName}} のタグ、列タグ、リネージを読み取らないため、ゲートは満たされません。",
+    "maturity_uc_data_no_warehouse": "SQL ウェアハウスが設定されていないため、ゲートのためにテーブル {{tableName}} のタグとリネージを読み取れません。",
+    "maturity_uc_data_unavailable": "テーブル {{tableName}} のタグとリネージを Unity Catalog から読み取れなかったため、ゲートは評価されません。"
   },
   "maturityResult": {
     "notStored": "今計算した結果で、保存されていません。履歴には保存済みの評価が表示されます。この結果を保存するには再評価してください。",

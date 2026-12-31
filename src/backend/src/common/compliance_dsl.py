@@ -963,6 +963,14 @@ def _parse_assert(rule: str) -> Tuple[str, ASTNode]:
     return assert_part, Parser(tokens).parse_expression()
 
 
+def parse_assert_expression(rule: str) -> ASTNode:
+    """The ASSERT expression of a rule, parsed as :func:`evaluate_rule_on_object` parses it.
+
+    Raises on a rule without ASSERT or one that doesn't parse.
+    """
+    return _parse_assert(rule)[1]
+
+
 def evaluate_rule_on_object(
     rule: str, obj: Dict[str, Any], *, strict: bool = False,
 ) -> Tuple[bool, Optional[str]]:

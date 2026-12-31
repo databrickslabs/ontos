@@ -52,7 +52,8 @@ class _FakeEvaluator:
         self.outcomes = outcomes
         self.calls = []
 
-    def evaluate(self, db, *, entity_type, entity_id, persist=True, evaluated_by=None):
+    def evaluate(self, db, *, entity_type, entity_id, persist=True, evaluated_by=None,
+                 uc_rows=None):
         self.calls.append(entity_id)
         outcome = self.outcomes.get(entity_id, 1)
         if isinstance(outcome, BaseException):

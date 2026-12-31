@@ -34,5 +34,12 @@
   "subscription": {
     "productNotSubscribable": "Impossible de s'abonner à « {{productName}} » : son statut est « {{status}} ». Seuls les produits actifs acceptent de nouveaux abonnements."
   },
-  "tagValueNotAllowed": "\"{{value}}\" n'est pas une valeur autorisée pour l'étiquette \"{{tag}}\". Valeurs autorisées : {{allowed}}."
+  "tagValueNotAllowed": "\"{{value}}\" n'est pas une valeur autorisée pour l'étiquette \"{{tag}}\". Valeurs autorisées : {{allowed}}.",
+  "profilingSchemaNamesRequired": "Sélectionnez au moins un schéma à profiler.",
+  "profilingJobsUnavailable": "Les jobs d'arrière-plan ne sont pas disponibles, le profilage ne peut donc pas démarrer.",
+  "profilingJobStartFailed": "Le job de profilage DQX n'a pas pu être démarré. Voir le log du serveur.",
+  "profilingRunInProgress": "Un profilage DQX de ce contrat est en cours. Attendez sa fin ou annulez-le.",
+  "profilingRunNotFound": "Exécution de profilage introuvable.",
+  "profilingRunNotActive": "L'exécution de profilage n'est pas en cours (elle est {{status}}).",
+  "profilingCancelFailed": "L'exécution du job de profilage DQX n'a pas pu être annulée. Voir le log du serveur."
 }

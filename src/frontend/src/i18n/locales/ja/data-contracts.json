@@ -329,7 +329,20 @@
       "fkCount_one": "{{count}} 件の FK",
       "fkCount_other": "{{count}} 件の FK",
       "openInCatalogCommander": "{{name}} を Catalog Commander で開く",
-      "pagination": "{{total}} 列中 {{from}}〜{{to}} 列を表示中"
+      "pagination": "{{total}} 列中 {{from}}〜{{to}} 列を表示中",
+      "profilingWaiting": "DQX プロファイリングは開始を待っています（開始: {{time}}）。",
+      "profilingRunningSince": "{{time}} から DQX プロファイリングを実行中です... 完了すると結果がここに表示されます。",
+      "cancelProfiling": "キャンセル",
+      "cancellingProfiling": "キャンセル中...",
+      "profilingFailed": "前回の DQX プロファイリングの実行に失敗しました: {{reason}}",
+      "profilingRunErrors": {
+        "profiling_start_failed": "プロファイリングジョブを開始できませんでした。",
+        "profiling_run_not_started": "プロファイリングのジョブ実行は開始されませんでした。",
+        "profiling_job_failed": "プロファイリングのジョブ実行は成功せずに終了しました。",
+        "profiling_job_canceled": "キャンセルされました。",
+        "profiling_run_lost": "Databricks はそのジョブ実行を報告しなくなりました。",
+        "unknown": "詳細はジョブのログを確認してください。"
+      }
     },
     "authDefs": {
       "title": "正式な定義",
@@ -487,7 +500,9 @@
       "dqxNotifyFailedTitle": "管理者への通知に失敗しました",
       "dqxNotifyFailedDesc": "リクエストを送信できませんでした",
       "contractLinkedTitle": "コントラクトをリンクしました",
-      "contractLinkedDesc": "コントラクトをプロダクトの成果物にリンクしました。"
+      "contractLinkedDesc": "コントラクトをプロダクトの成果物にリンクしました。",
+      "dqxCancelledTitle": "DQX プロファイリングをキャンセルしました",
+      "dqxCancelFailedTitle": "DQX プロファイリングをキャンセルできませんでした"
     },
     "errors": {
       "loadContractFailed": "コントラクトの読み込みに失敗しました",

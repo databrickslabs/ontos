@@ -329,7 +329,20 @@
       "fkCount_one": "{{count}} FK",
       "fkCount_other": "{{count}} FKs",
       "openInCatalogCommander": "{{name}} im Catalog Commander öffnen",
-      "pagination": "Zeige {{from}}–{{to}} von {{total}} Spalten"
+      "pagination": "Zeige {{from}}–{{to}} von {{total}} Spalten",
+      "profilingWaiting": "Die DQX-Profilerstellung wartet auf den Start (gestartet {{time}}).",
+      "profilingRunningSince": "DQX-Profilerstellung läuft seit {{time}}... Die Ergebnisse erscheinen hier, sobald sie fertig sind.",
+      "cancelProfiling": "Abbrechen",
+      "cancellingProfiling": "Wird abgebrochen...",
+      "profilingFailed": "Der letzte DQX-Profilerstellungslauf ist fehlgeschlagen: {{reason}}",
+      "profilingRunErrors": {
+        "profiling_start_failed": "Der Profilerstellungsjob konnte nicht gestartet werden.",
+        "profiling_run_not_started": "Der Joblauf der Profilerstellung wurde nie gestartet.",
+        "profiling_job_failed": "Der Joblauf der Profilerstellung endete ohne Erfolg.",
+        "profiling_job_canceled": "Er wurde abgebrochen.",
+        "profiling_run_lost": "Databricks meldet seinen Joblauf nicht mehr.",
+        "unknown": "Details stehen in den Job-Logs."
+      }
     },
     "authDefs": {
       "title": "Verbindliche Definitionen",
@@ -487,7 +500,9 @@
       "dqxNotifyFailedTitle": "Administratoren konnten nicht benachrichtigt werden",
       "dqxNotifyFailedDesc": "Die Anfrage konnte nicht eingereicht werden",
       "contractLinkedTitle": "Vertrag verknüpft",
-      "contractLinkedDesc": "Vertrag erfolgreich mit Produktlieferobjekt verknüpft."
+      "contractLinkedDesc": "Vertrag erfolgreich mit Produktlieferobjekt verknüpft.",
+      "dqxCancelledTitle": "DQX-Profilerstellung abgebrochen",
+      "dqxCancelFailedTitle": "DQX-Profilerstellung konnte nicht abgebrochen werden"
     },
     "errors": {
       "loadContractFailed": "Vertrag konnte nicht geladen werden",

@@ -34,5 +34,12 @@
   "subscription": {
     "productNotSubscribable": "Cannot subscribe to '{{productName}}': its status is '{{status}}'. Only active products accept new subscriptions."
   },
-  "tagValueNotAllowed": "\"{{value}}\" is not an allowed value of tag \"{{tag}}\". Allowed: {{allowed}}."
+  "tagValueNotAllowed": "\"{{value}}\" is not an allowed value of tag \"{{tag}}\". Allowed: {{allowed}}.",
+  "profilingSchemaNamesRequired": "Select at least one schema to profile.",
+  "profilingJobsUnavailable": "Background jobs are not available, so profiling cannot start.",
+  "profilingJobStartFailed": "The DQX profiling job could not be started. See the server log.",
+  "profilingRunInProgress": "A DQX profiling run of this contract is in progress. Wait for it or cancel it.",
+  "profilingRunNotFound": "Profiling run not found.",
+  "profilingRunNotActive": "The profiling run is not in progress (it is {{status}}).",
+  "profilingCancelFailed": "The DQX profiling job run could not be cancelled. See the server log."
 }

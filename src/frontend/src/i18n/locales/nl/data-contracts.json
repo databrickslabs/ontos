@@ -329,7 +329,20 @@
       "fkCount_one": "{{count}} FK",
       "fkCount_other": "{{count}} FK's",
       "openInCatalogCommander": "{{name}} openen in Catalog Commander",
-      "pagination": "{{from}}–{{to}} van {{total}} kolommen weergegeven"
+      "pagination": "{{from}}–{{to}} van {{total}} kolommen weergegeven",
+      "profilingWaiting": "DQX-profilering wacht op de start (gestart {{time}}).",
+      "profilingRunningSince": "DQX-profilering bezig sinds {{time}}... De resultaten verschijnen hier zodra het klaar is.",
+      "cancelProfiling": "Annuleren",
+      "cancellingProfiling": "Annuleren...",
+      "profilingFailed": "De laatste DQX-profileringsrun is mislukt: {{reason}}",
+      "profilingRunErrors": {
+        "profiling_start_failed": "de profileringsjob kon niet worden gestart.",
+        "profiling_run_not_started": "de jobrun van de profilering is nooit gestart.",
+        "profiling_job_failed": "de jobrun van de profilering is zonder succes geëindigd.",
+        "profiling_job_canceled": "hij is geannuleerd.",
+        "profiling_run_lost": "Databricks meldt de jobrun niet meer.",
+        "unknown": "zie de joblogs voor details."
+      }
     },
     "authDefs": {
       "title": "Gezaghebbende definities",
@@ -487,7 +500,9 @@
       "dqxNotifyFailedTitle": "Op de hoogte brengen van beheerders mislukt",
       "dqxNotifyFailedDesc": "Kon het verzoek niet indienen",
       "contractLinkedTitle": "Contract gekoppeld",
-      "contractLinkedDesc": "Contract succesvol gekoppeld aan productdeliverable."
+      "contractLinkedDesc": "Contract succesvol gekoppeld aan productdeliverable.",
+      "dqxCancelledTitle": "DQX-profilering geannuleerd",
+      "dqxCancelFailedTitle": "DQX-profilering kon niet worden geannuleerd"
     },
     "errors": {
       "loadContractFailed": "Laden van contract mislukt",

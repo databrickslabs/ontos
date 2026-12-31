@@ -178,8 +178,35 @@ into a real `DataQualityCheckDb` attached to the relevant
 write `QualityItemDb` rows with `source = 'dqx'`.
 
 Profiling-run state is tracked in `data_profiling_runs`. Each run has a
-`status` (`running` / `completed` / `failed`) and a `summary_stats` blob.
-A failed run surfaces `status = 'failed'` plus an `error_message`.
+`status` (`pending` until its Databricks job run is started, then
+`running`, then `completed` or `failed`) and a `summary_stats` blob. A
+failed run has an `error_message`, and an `error_code` when the app ended it.
+
+**Runs don't stay in progress (#72).** The job writes its own end. The
+app also checks every run in progress when the contract's runs are read
+(the contract page polls them while one is in progress) and ends it when
+the job can't:
+
+| The run | Becomes | `error_code` |
+|---|---|---|
+| Its job couldn't be started (`run_now` failed, e.g. no credentials) | `failed` at once; the start answers `502 profiling_job_start_failed` | `profiling_start_failed` |
+| It has no job run after 5 minutes | `failed` | `profiling_run_not_started` |
+| Its job run ended `TERMINATED` with `SUCCESS` (or `SUCCESS_WITH_FAILURES`) | `completed` | — |
+| Its job run was cancelled (here or in Databricks) | `failed` | `profiling_job_canceled` |
+| Its job run ended otherwise (`FAILED`, `INTERNAL_ERROR`, `SKIPPED`, ...) | `failed`, the state in the message | `profiling_job_failed` |
+| Databricks says its job run isn't there (not found, no permission), 24 hours after the start | `failed` | `profiling_run_lost` |
+
+A read of the job run that fails for a moment (network, throttling)
+changes nothing. The app ends a run only while it is still in progress,
+so an end the job wrote meanwhile is kept, and the job's own end clears
+`error_code`. A run whose job run Databricks reports as waiting or running
+stays in progress however long it takes; the page shows "waiting to start" or
+"in progress since <time>". A user with data-contracts read/write can
+**Cancel** it (`POST /api/data-contracts/{id}/profile-runs/{run_id}/cancel`),
+which cancels the job run too. While a run of the contract is in
+progress, a second start is refused (`409 profiling_run_in_progress`).
+When the last run failed, the page says why. Starting and cancelling
+need a contract the caller can read, as reading the runs does.
 
 ### DQX → ODCS dimension mapping {#dqx-odcs-mapping}
 

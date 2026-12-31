@@ -5574,51 +5574,63 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
     # --- DQX Profiling Methods ---
     
-    def start_profiling(self, db, contract_id: str, schema_names: List[str], 
+    def start_profiling(self, db, contract_id: str, schema_names: List[str],
                        triggered_by: str, jobs_manager) -> Dict[str, Any]:
         """Start DQX profiling for contract schemas.
-        
-        Args:
-            db: Database session
-            contract_id: Contract ID to profile
-            schema_names: List of schema names to profile
-            triggered_by: Username of user who triggered profiling
-            jobs_manager: JobsManager instance for running workflows
-            
-        Returns:
-            Dict with profile_run_id, run_id, and message
-            
-        Raises:
-            ValueError: If schema_names is empty or workflow not installed
+
+        Returns the profile_run_id, the Databricks run_id and a message. Coded
+        refusals (``dqx_profiling_runs``): no schema, no jobs, a run of the
+        contract in progress, the job not started (the run is then failed, not
+        left pending, #72). ConflictError when the job is not enabled.
         """
+        from src.controller import dqx_profiling_runs as runs_logic
         from src.repositories.data_profiling_runs_repository import data_profiling_runs_repo
         from src.db_models.data_contracts import DataProfilingRunDb
         from src.repositories.workflow_installations_repository import workflow_installation_repo
-        from src.common.config import get_settings
         from uuid import uuid4
         import json
-        
+
         if not schema_names:
-            raise ValueError("schema_names is required")
-        
-        # Verify contract exists
+            raise runs_logic.ProfilingSchemaNamesRequiredError()
+
+        # Verify contract exists (the route's read check found it; this is a race)
         contract = data_contract_repo.get(db, id=contract_id)
         if not contract:
-            raise ValueError("Contract not found")
-        
-        # Get jobs manager and workflow installation.
+            from src.common.errors import NotFoundError
+            raise NotFoundError("Contract not found")
+
         # Checked BEFORE the run record is created: a failed precondition used to leave
         # behind a 'pending' run that the UI would then poll indefinitely.
         if not jobs_manager:
-            raise ValueError("Jobs manager not available")
+            raise runs_logic.ProfilingJobsUnavailableError()
 
-        workflow_id = "dqx_profile_datasets"
+        workflow_id = runs_logic.WORKFLOW_ID
         installation = workflow_installation_repo.get_by_workflow_id(db=db, workflow_id=workflow_id)
         if not installation:
             raise ConflictError(
                 "The DQX profiling background job is not enabled. "
                 "Ask an administrator to enable it under Settings > Jobs."
             )
+
+        # One run of a contract at a time. A stale one is ended first (each check
+        # commits); then the contract row is locked (Postgres) until the new run is
+        # committed, so two concurrent starts can't both pass the check.
+        for existing in data_profiling_runs_repo.get_by_contract_id(db, contract_id):
+            try:
+                runs_logic.check_run(db, existing, jobs_manager)
+            except Exception:
+                db.rollback()
+                logger.warning("Could not check profiling run %s", existing.id, exc_info=True)
+        from src.db_models.data_contracts import DataContractDb
+        db.query(DataContractDb.id).filter(DataContractDb.id == contract_id).with_for_update().first()
+        in_progress = (db.query(DataProfilingRunDb.id)
+                       .filter(DataProfilingRunDb.contract_id == contract_id,
+                               DataProfilingRunDb.source == 'dqx',
+                               DataProfilingRunDb.status.in_(runs_logic.IN_PROGRESS))
+                       .first())
+        if in_progress is not None:
+            db.rollback()  # releases the lock
+            raise runs_logic.ProfilingRunInProgressError()
 
         # Create profiling run record
         profile_run_id = str(uuid4())
@@ -5635,77 +5647,65 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         db.commit()
         db.refresh(run)
 
-        # Trigger workflow with parameters
-        # Only pass workflow-specific parameters
-        # Database connection params are auto-injected by JobsManager
+        # Only workflow-specific parameters; JobsManager adds the database ones
         job_params = {
             "contract_id": contract_id,
             "schema_names": json.dumps(schema_names),
             "profile_run_id": profile_run_id,
         }
-        
-        run_id = jobs_manager.run_job(
-            job_id=int(installation.job_id),
-            job_name=workflow_id,
-            workflow_id=workflow_id,  # Enable auto-injection of database params
-            job_parameters=job_params
-        )
-        
+        try:
+            run_id = jobs_manager.run_job(
+                job_id=int(installation.job_id),
+                job_name=workflow_id,
+                workflow_id=workflow_id,  # Enable auto-injection of database params
+                job_parameters=job_params
+            )
+        except Exception:
+            # e.g. the SDK's "default auth: cannot configure default credentials"
+            # (a ValueError, answered as "Invalid profiling request" before #72)
+            logger.error("Could not start the DQX profiling job for contract %s", contract_id, exc_info=True)
+            runs_logic.mark_start_failed(db, run)
+            raise runs_logic.ProfilingStartError()
+
         # Update run record with Databricks run_id
         run.run_id = str(run_id)
         run.status = 'running'
         db.commit()
-        
+
         return {
             "profile_run_id": profile_run_id,
             "run_id": run_id,
             "message": "DQX profiling started successfully"
         }
-    
+
     def get_profile_runs(self, db, contract_id: str, jobs_manager=None) -> List[Dict[str, Any]]:
-        """Get profiling runs with accurate status from JobsManager.
-        
-        Args:
-            db: Database session
-            contract_id: Contract ID to get runs for
-            jobs_manager: Optional JobsManager instance for real-time status updates
-            
-        Returns:
-            List of profiling runs with suggestion counts
+        """The contract's profiling runs, newest first, with suggestion counts.
+
+        A run in progress is checked against its Databricks job run first, and
+        ended when the job run ended or can't end it (``dqx_profiling_runs``,
+        #72); ``job_state`` is the job run's state for a run in progress.
         """
+        from src.controller import dqx_profiling_runs as runs_logic
         from src.repositories.data_profiling_runs_repository import data_profiling_runs_repo
         from sqlalchemy import func
         from src.db_models.data_contracts import SuggestedQualityCheckDb
-        from datetime import datetime, timezone
-        import json
-        
+
         # Verify contract exists
         contract = data_contract_repo.get(db, id=contract_id)
         if not contract:
             raise ValueError("Contract not found")
-        
+
         runs = data_profiling_runs_repo.get_by_contract_id(db, contract_id)
-        
+
         result = []
         for run in runs:
-            # Update status from JobsManager if available and run is still in progress
-            if run.run_id and jobs_manager and run.status == 'running':
-                try:
-                    job_status = jobs_manager.get_job_status(int(run.run_id))
-                    
-                    # Update to actual final status if job has terminated
-                    if job_status and job_status['life_cycle_state'] == 'TERMINATED':
-                        if job_status['result_state'] == 'SUCCESS':
-                            run.status = 'completed'
-                        else:
-                            run.status = 'failed'
-                            run.error_message = f"Job failed: {job_status.get('result_state')}"
-                        run.completed_at = datetime.now(timezone.utc)
-                        db.commit()
-                except Exception as e:
-                    logger.warning(f"Failed to get job status for run {run.run_id}: {e}")
-            
-            # Get suggestion counts
+            job_state = None
+            try:
+                job_state = runs_logic.check_run(db, run, jobs_manager)
+            except Exception:
+                db.rollback()
+                logger.warning("Could not check profiling run %s", run.id, exc_info=True)
+
             counts = (
                 db.query(
                     SuggestedQualityCheckDb.status,
@@ -5715,30 +5715,23 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 .group_by(SuggestedQualityCheckDb.status)
                 .all()
             )
-            
-            count_map = {status: count for status, count in counts}
-            
-            result.append({
-                "id": run.id,
-                "contract_id": run.contract_id,
-                "source": run.source,
-                "schema_names": json.loads(run.schema_names) if run.schema_names else [],
-                "status": run.status,
-                "summary_stats": run.summary_stats,
-                "run_id": run.run_id,
-                "started_at": run.started_at.isoformat() if run.started_at else None,
-                "completed_at": run.completed_at.isoformat() if run.completed_at else None,
-                "error_message": run.error_message,
-                "triggered_by": run.triggered_by,
-                "suggestion_counts": {
-                    "pending": count_map.get('pending', 0),
-                    "accepted": count_map.get('accepted', 0),
-                    "rejected": count_map.get('rejected', 0)
-                }
-            })
-        
+            result.append(runs_logic.run_to_api(run, {status: count for status, count in counts}, job_state))
+
         return result
-    
+
+    def cancel_profile_run(self, db, contract_id: str, run_id: str, jobs_manager,
+                           cancelled_by: Optional[str]) -> Dict[str, Any]:
+        """Cancel a profiling run of the contract that is in progress (#72): its
+        Databricks job run, then the run (``failed``, ``profiling_job_canceled``)."""
+        from src.controller import dqx_profiling_runs as runs_logic
+        from src.db_models.data_contracts import DataProfilingRunDb
+
+        run = db.get(DataProfilingRunDb, run_id)
+        if run is None or run.contract_id != contract_id:
+            raise runs_logic.ProfilingRunNotFoundError()
+        runs_logic.cancel(db, run, jobs_manager, cancelled_by=cancelled_by)
+        return runs_logic.run_to_api(run, {}, None)
+
     def get_profile_suggestions(self, db, contract_id: str, run_id: str) -> List[Dict[str, Any]]:
         """Get quality check suggestions for a profiling run.
         

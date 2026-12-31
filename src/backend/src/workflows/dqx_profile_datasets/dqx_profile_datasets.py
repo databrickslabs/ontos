@@ -162,7 +162,9 @@ def update_profiling_run_status(
 ):
     """Update the status of a profiling run."""
     print(f"Updating profiling run status to: {status}")
-    updates = {"status": status, "completed_at": datetime.now(timezone.utc)}
+    # error_code is the app's reason when the app ended a run (#72): the job's own
+    # end replaces it
+    updates = {"status": status, "completed_at": datetime.now(timezone.utc), "error_code": None}
     
     if summary_stats:
         updates["summary_stats"] = summary_stats

@@ -34,5 +34,12 @@
   "subscription": {
     "productNotSubscribable": "'{{productName}}' kann nicht abonniert werden: Der Status ist '{{status}}'. Nur aktive Produkte nehmen neue Abonnements an."
   },
-  "tagValueNotAllowed": "\"{{value}}\" ist kein zulässiger Wert für das Tag \"{{tag}}\". Zulässig: {{allowed}}."
+  "tagValueNotAllowed": "\"{{value}}\" ist kein zulässiger Wert für das Tag \"{{tag}}\". Zulässig: {{allowed}}.",
+  "profilingSchemaNamesRequired": "Wählen Sie mindestens ein Schema für die Profilerstellung aus.",
+  "profilingJobsUnavailable": "Hintergrundjobs sind nicht verfügbar, daher kann die Profilerstellung nicht starten.",
+  "profilingJobStartFailed": "Der DQX-Profilerstellungsjob konnte nicht gestartet werden. Siehe Server-Log.",
+  "profilingRunInProgress": "Für diesen Vertrag läuft eine DQX-Profilerstellung. Warten Sie darauf oder brechen Sie sie ab.",
+  "profilingRunNotFound": "Profilerstellungslauf nicht gefunden.",
+  "profilingRunNotActive": "Der Profilerstellungslauf läuft nicht (Status: {{status}}).",
+  "profilingCancelFailed": "Der Joblauf der DQX-Profilerstellung konnte nicht abgebrochen werden. Siehe Server-Log."
 }

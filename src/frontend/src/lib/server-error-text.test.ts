@@ -1,6 +1,9 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import i18n from '@/i18n/config';
-import { internalErrorText, serverErrorText, tagValueNotAllowedText, userTokenRequiredText } from './server-error-text';
+import {
+  PROFILING_ERROR_KEYS, internalErrorText, profilingErrorText, serverErrorText, tagValueNotAllowedText,
+  userTokenRequiredText,
+} from './server-error-text';
 
 const body = {
   detail: 'An unexpected error occurred. The details are in the server log (error id 3f2a9c81d0be).',
@@ -101,5 +104,30 @@ describe('tagValueNotAllowedText', () => {
     expect(tagValueNotAllowedText({ detail: { code: 'status_change_blocked', message: 'x' } })).toBeNull();
     expect(tagValueNotAllowedText({ detail: 'Value is not allowed' })).toBeNull();
     expect(tagValueNotAllowedText(null)).toBeNull();
+  });
+});
+
+describe('profilingErrorText (#72)', () => {
+  afterEach(async () => { await i18n.changeLanguage('en'); });
+
+  it('gives a refused profiling request in the user language, with its params', async () => {
+    await i18n.changeLanguage('de');
+    const refused = { detail: { code: 'profiling_run_not_active', message: 'The profiling run is not in progress (it is completed).', params: { status: 'completed' } } };
+    expect(profilingErrorText(refused)).toBe('Der Profilerstellungslauf läuft nicht (Status: completed).');
+    expect(serverErrorText(JSON.stringify(refused))).toBe('Der Profilerstellungslauf läuft nicht (Status: completed).');
+  });
+
+  it('has every code in every locale, not only in English', () => {
+    for (const language of ['de', 'en', 'es', 'fr', 'it', 'ja', 'nl', 'pt']) {
+      for (const key of Object.values(PROFILING_ERROR_KEYS)) {
+        expect(i18n.getResource(language, 'errors', key), `${language} errors:${key}`).toBeTruthy();
+      }
+    }
+  });
+
+  it('gives nothing for any other error', () => {
+    expect(profilingErrorText(body)).toBeNull();
+    expect(profilingErrorText({ detail: 'Invalid profiling request' })).toBeNull();
+    expect(profilingErrorText({ detail: { code: 'tag_value_not_allowed', message: 'x' } })).toBeNull();
   });
 });

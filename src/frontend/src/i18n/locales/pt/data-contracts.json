@@ -329,7 +329,20 @@
       "fkCount_one": "{{count}} FK",
       "fkCount_other": "{{count}} FKs",
       "openInCatalogCommander": "Abrir {{name}} no Catalog Commander",
-      "pagination": "Mostrando {{from}}–{{to}} de {{total}} colunas"
+      "pagination": "Mostrando {{from}}–{{to}} de {{total}} colunas",
+      "profilingWaiting": "A criação de perfis DQX está aguardando para iniciar (iniciada {{time}}).",
+      "profilingRunningSince": "Criação de perfis DQX em andamento desde {{time}}... Os resultados aparecerão aqui quando terminar.",
+      "cancelProfiling": "Cancelar",
+      "cancellingProfiling": "Cancelando...",
+      "profilingFailed": "A última execução da criação de perfis DQX falhou: {{reason}}",
+      "profilingRunErrors": {
+        "profiling_start_failed": "não foi possível iniciar o job de criação de perfis.",
+        "profiling_run_not_started": "a execução do job de criação de perfis nunca foi iniciada.",
+        "profiling_job_failed": "a execução do job de criação de perfis terminou sem sucesso.",
+        "profiling_job_canceled": "ela foi cancelada.",
+        "profiling_run_lost": "o Databricks não informa mais a execução do seu job.",
+        "unknown": "consulte os logs do job para ver os detalhes."
+      }
     },
     "authDefs": {
       "title": "Definições Autoritativas",
@@ -487,7 +500,9 @@
       "dqxNotifyFailedTitle": "Falha ao notificar administradores",
       "dqxNotifyFailedDesc": "Não foi possível enviar a solicitação",
       "contractLinkedTitle": "Contrato Vinculado",
-      "contractLinkedDesc": "Contrato vinculado com sucesso ao entregável do produto."
+      "contractLinkedDesc": "Contrato vinculado com sucesso ao entregável do produto.",
+      "dqxCancelledTitle": "Criação de perfis DQX cancelada",
+      "dqxCancelFailedTitle": "Não foi possível cancelar a criação de perfis DQX"
     },
     "errors": {
       "loadContractFailed": "Falha ao carregar contrato",

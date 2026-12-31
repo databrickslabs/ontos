@@ -378,6 +378,11 @@
       "status": "Estado",
       "success": "Éxito",
       "timedOut": "Tiempo agotado"
+    },
+    "retired": {
+      "notice": "Estos flujos de trabajo ya no forman parte de Ontos, pero sus trabajos siguen instalados en Databricks: {{names}}. Elimine los trabajos para limpiarlos.",
+      "remove": "Eliminar trabajos",
+      "removed": "Se eliminaron los trabajos de los flujos de trabajo que ya no están disponibles"
     }
   },
   "jobsActions": {

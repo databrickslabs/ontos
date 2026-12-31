@@ -221,6 +221,15 @@ def add_missing_mapped_entries(
 LLM_TASK_ARGUMENTS = ['--llm_enabled', '--llm_endpoint', '--llm_check_max_calls_per_run']
 # sync_installed_workflow: the installed job's tasks don't match its definition
 JOB_SHAPE_UNEXPECTED = 'job_shape_unexpected'
+
+# Workflows Ontos once packaged and no longer does, by id, with their name. An
+# installed one is listed on the Jobs screen as to be removed, and the next save
+# removes its job. Only these count: a workflow missing from the package for any
+# other reason (e.g. a broken deployment) is not removed.
+RETIRED_WORKFLOWS: Dict[str, str] = {
+    # Its data_product_sync.py was never written (#1239).
+    'data_product_sync': 'Data Product Sync',
+}
 # Warning of a configuration save: the installed job didn't get the new task arguments
 JOB_ARGUMENTS_NOT_UPDATED = 'job_arguments_not_updated'
 # Task arguments a workflow's definition added after jobs were installed with it.

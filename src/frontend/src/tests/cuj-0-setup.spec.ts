@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { loadDemoData, clearDemoData } from './helpers/demo-data'
+import { filteredRow } from './helpers/table'
 
 test.beforeAll(async ({ request }) => {
   await loadDemoData(request)
@@ -115,13 +116,14 @@ test.describe('CUJ-0.1 — Teams CRUD', () => {
       await dialog.getByRole('button', { name: /create team/i }).click()
       await expect(dialog).toHaveCount(0)
 
-      // Assert on the table row: the success toast repeats the name.
-      await expect(page.locator('table >> tbody >> tr', { hasText: teamName })).toBeVisible()
+      // Assert on the table row (the success toast repeats the name), filtered by
+      // name: the list is paged, so with existing data the row may be on a later page.
+      await expect(await filteredRow(page, teamName)).toBeVisible()
     })
 
     test('deletes the created team', async ({ page }) => {
       await page.goto('/settings/teams')
-      const row = page.locator('table >> tbody >> tr', { hasText: teamName })
+      const row = await filteredRow(page, teamName)
       await row.getByRole('button', { name: 'Open menu' }).click()
       await page.getByRole('menuitem', { name: /delete team/i }).click()
 
@@ -159,13 +161,14 @@ test.describe('CUJ-0.2 — Projects CRUD', () => {
       await dialog.getByRole('button', { name: /create project/i }).click()
       await expect(dialog).toHaveCount(0)
 
-      // Assert on the table row: the success toast repeats the name.
-      await expect(page.locator('table >> tbody >> tr', { hasText: projectName })).toBeVisible()
+      // Assert on the table row (the success toast repeats the name), filtered by
+      // name: the list is paged, so with existing data the row may be on a later page.
+      await expect(await filteredRow(page, projectName)).toBeVisible()
     })
 
     test('deletes the created project', async ({ page }) => {
       await page.goto('/settings/projects')
-      const row = page.locator('table >> tbody >> tr', { hasText: projectName })
+      const row = await filteredRow(page, projectName)
       await row.getByRole('button', { name: 'Open menu' }).click()
       await page.getByRole('menuitem', { name: /delete project/i }).click()
 

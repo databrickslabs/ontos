@@ -168,6 +168,26 @@ class TestImportIriConflict:
             g, target_context=coll_a["iri"]
         ) == []
 
+    def test_reupload_after_an_alignment_is_not_blocked(
+        self, client: TestClient, make_collection, semantic_models_manager, db_session
+    ):
+        """An accepted alignment (#2189) stores a row for the concept in urn:concept-alignments;
+        that internal context is not a second scheme holding the concept."""
+        from src.controller.concept_alignment_manager import ConceptAlignmentManager
+
+        coll_a = make_collection("Aligned A")
+        coll_b = make_collection("Aligned B")
+        assert _import(client, coll_a["iri"], _CUSTOMER_TTL, "a.ttl").status_code == 200
+        assert _import(client, coll_b["iri"], _CUSTOMER_TTL_OTHER_NS, "b.ttl").status_code == 200
+
+        ConceptAlignmentManager(db_session, semantic_models_manager).accept(
+            _CUSTOMER_IRI, _CUSTOMER_IRI_OTHER, "skos:closeMatch", "tester"
+        )
+
+        r = _import(client, coll_a["iri"], _CUSTOMER_TTL_V2, "a.ttl")
+        assert r.status_code == 200, r.text
+        assert r.json().get("mode") == "preview", r.text
+
     def test_distinct_iris_same_local_name_do_not_collide(
         self, client: TestClient, make_collection
     ):

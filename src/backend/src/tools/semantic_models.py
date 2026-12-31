@@ -882,3 +882,109 @@ class LintOntologyTool(BaseTool):
             return await run_in_threadpool(lint)
         except Exception as e:
             return ToolResult(success=False, **tool_failure("lint_ontology", e))
+
+
+ALIGNMENT_SUGGESTIONS_DEFAULT = 10
+ALIGNMENT_SUGGESTIONS_MAX = 25
+
+
+class ListConceptAlignmentSuggestionsTool(BaseTool):
+    """Suggested alignments of a concept to concepts of other collections and bundled ontologies."""
+
+    name = "list_concept_alignment_suggestions"
+    category = "semantic"
+    description = (
+        "List suggested alignments of a concept to concepts in other collections and the bundled "
+        "industry ontologies: the proposed SKOS link (exactMatch, closeMatch or broadMatch), a "
+        "score over the signals that apply (label, synonym, parent, definition, embedding), the "
+        "evidence_coverage of that score and any same-name-different-meaning demotion. Read-only: "
+        "nothing is linked until a person accepts a suggestion in the app."
+    )
+    parameters = {
+        "concept_iri": {
+            "type": "string",
+            "description": "IRI of the concept to find alignments for",
+        },
+        "max_suggestions": {
+            "type": "integer",
+            "description": "Maximum number of suggestions (default: 10, max: 25)",
+        },
+    }
+    required_params = ["concept_iri"]
+    required_scope = "semantic:read"
+    required_permission = ("semantic-models", FeatureAccessLevel.READ_ONLY)
+
+    async def execute(
+        self,
+        ctx: ToolContext,
+        concept_iri: str,
+        max_suggestions: Any = ALIGNMENT_SUGGESTIONS_DEFAULT,
+    ) -> ToolResult:
+        if not ctx.semantic_models_manager:
+            return ToolResult(success=False, error="Semantic models not available",
+                              data={"suggestions": []})
+        # The manager is synchronous (profile build, SQL and the embedding call to the serving
+        # endpoint): keep it off the event loop, as the REST routes do.
+        try:
+            return await run_in_threadpool(self._suggest, ctx, concept_iri, max_suggestions)
+        except Exception as e:
+            return ToolResult(
+                success=False, **tool_failure("list_concept_alignment_suggestions", e),
+                data={"suggestions": []})
+
+    @staticmethod
+    def _limit(max_suggestions: Any) -> int:
+        """1..ALIGNMENT_SUGGESTIONS_MAX; a value that is not a number falls back to the default."""
+        try:
+            n = int(max_suggestions)
+        except (TypeError, ValueError):
+            n = ALIGNMENT_SUGGESTIONS_DEFAULT
+        return max(1, min(n or ALIGNMENT_SUGGESTIONS_DEFAULT, ALIGNMENT_SUGGESTIONS_MAX))
+
+    def _suggest(self, ctx: ToolContext, concept_iri: str, max_suggestions: Any) -> ToolResult:
+        # A product or contract node the caller can't read is answered like an unknown concept.
+        if read_access.iri_is_unreadable(ctx, concept_iri):
+            return ToolResult(success=True, data={
+                "concept_iri": concept_iri, "suggestions": [], "total_found": 0})
+        from src.controller.concept_alignment_manager import (
+            ALL_SUGGESTIONS, AlignmentError, ConceptAlignmentManager,
+        )
+        limit = self._limit(max_suggestions)
+        manager = ConceptAlignmentManager(ctx.db, ctx.semantic_models_manager, ctx.search_manager)
+        try:
+            # Every scored suggestion (the engine scores the whole candidate pool anyway): the
+            # unreadable targets are dropped first, then the list is cut to the limit.
+            result = manager.suggest_for_concept(concept_iri, limit=ALL_SUGGESTIONS)
+        except AlignmentError as e:
+            return ToolResult(success=False, error=e.message, error_code=e.code,
+                              data={"suggestions": []})
+        readable = [
+            s for s in result.suggestions if not read_access.iri_is_unreadable(ctx, s.target_iri)
+        ][:limit]
+        suggestions = [
+            {
+                "target_iri": s.target_iri,
+                "target_label": s.target_label,
+                "target_collection": s.target_collection,
+                "target_origin": s.target_origin,
+                "link_type": s.link_type,
+                "score": s.score,
+                "evidence_coverage": s.evidence_coverage,
+                "low_evidence": s.low_evidence,
+                "signals": [
+                    {"name": g.name, "score": g.score, "informative": g.informative,
+                     "detail": g.detail, "not_informative_reason": g.reason_code}
+                    for g in s.signals
+                ],
+                "demotions": [d.code for d in s.demotions],
+            }
+            for s in readable
+        ]
+        return ToolResult(success=True, data={
+            "concept_iri": concept_iri,
+            "concept_label": result.concept_label,
+            "suggestions": suggestions,
+            "total_found": len(suggestions),
+            "embedding_used": result.run.embedding_used,
+            "rejected_count": result.rejected_count,
+        })

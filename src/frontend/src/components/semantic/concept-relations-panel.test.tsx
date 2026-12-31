@@ -226,4 +226,13 @@ describe('ConceptRelationsPanel', () => {
     // No label: the local name is still the fallback
     expect(screen.getByText('NoLabel')).toBeInTheDocument()
   })
+  it('reloads the neighbours when the page bumps refreshNonce', async () => {
+    const props = { conceptIri: 'http://example.org/onto#Observation', onNavigate: vi.fn() }
+    const { rerender } = render(<ConceptRelationsPanel {...props} refreshNonce={0} />)
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1))
+    rerender(<ConceptRelationsPanel {...props} refreshNonce={0} />)
+    expect(mockGet).toHaveBeenCalledTimes(1)
+    rerender(<ConceptRelationsPanel {...props} refreshNonce={1} />)
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2))
+  })
 })

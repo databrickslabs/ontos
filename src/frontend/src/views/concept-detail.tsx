@@ -50,6 +50,7 @@ import { createSchemeLookup } from '@/lib/scheme-lookup';
 import { conceptSubmitErrorText } from '@/lib/concept-submit-error';
 import ConceptRelationsPanel from '@/components/semantic/concept-relations-panel';
 import LinkedObjectsPanel from '@/components/semantic/linked-objects-panel';
+import { ConceptAlignmentPanel } from '@/components/semantic/concept-alignment-panel';
 import ConceptMeasureGroups from '@/components/metric-views/concept-measure-groups';
 import ConceptNeighborhoodGraph from '@/components/semantic/concept-neighborhood-graph';
 import { ConceptEditorDialog } from '@/components/knowledge/concept-editor-dialog';
@@ -201,6 +202,13 @@ export default function ConceptDetailView() {
   // version-history panel to refetch after a successful publish.
   const [publishOpen, setPublishOpen] = useState(false);
   const [versionRefreshNonce, setVersionRefreshNonce] = useState(0);
+  // Bumped after an alignment link is accepted or removed: the relations and
+  // neighbourhood panels reload their neighbours.
+  const [relationsRefreshNonce, setRelationsRefreshNonce] = useState(0);
+  const handleAlignmentsChanged = useCallback(
+    () => setRelationsRefreshNonce((n) => n + 1),
+    [],
+  );
   // Real current version from the engine (contract §1). Single integer (v2),
   // NOT semver — replaces the old hardcoded "v1.0.0" badge. Null while loading
   // or if the concept has no version rows yet.
@@ -1114,6 +1122,17 @@ export default function ConceptDetailView() {
           <ConceptMeasureGroups conceptIri={concept.iri} />
         </div>
 
+        {/* Suggested alignments to concepts of other collections and bundled ontologies (#2189) */}
+        <div data-panel="alignments">
+          <ConceptAlignmentPanel
+            key={concept.iri}
+            conceptIri={concept.iri}
+            canDecide={canWrite}
+            onOpenConcept={handleNavigateToConcept}
+            onChanged={handleAlignmentsChanged}
+          />
+        </div>
+
         {/* Version history: live, drives versioning
             contract §1 + §2. Shown for every concept type. On a read-only
             (imported / non-editable) scheme it stays visible but read-only,
@@ -1192,12 +1211,14 @@ export default function ConceptDetailView() {
                     onNavigate={handleNavigateToConcept}
                     maxVisibleRows={MAX_VISIBLE_ROWS}
                     embedded
+                    refreshNonce={relationsRefreshNonce}
                   />
                 ) : (
                   <ConceptNeighborhoodGraph
                     concept={concept}
                     onNavigate={handleNavigateToConcept}
                     view="graph"
+                    refreshNonce={relationsRefreshNonce}
                   />
                 )}
               </div>

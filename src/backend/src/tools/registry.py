@@ -236,6 +236,7 @@ def create_default_registry() -> ToolRegistry:
         GetConceptHierarchyTool,
         GetConceptNeighborsTool,
         LintOntologyTool,
+        ListConceptAlignmentSuggestionsTool,
     )
     from src.tools.search import GlobalSearchTool
     from src.tools.metric_views import GetMetricViewTool, SearchMetricViewsTool
@@ -358,6 +359,7 @@ def create_default_registry() -> ToolRegistry:
     registry.register(GetConceptHierarchyTool())
     registry.register(GetConceptNeighborsTool())
     registry.register(LintOntologyTool())
+    registry.register(ListConceptAlignmentSuggestionsTool())
     
     # Search tools
     registry.register(GlobalSearchTool())

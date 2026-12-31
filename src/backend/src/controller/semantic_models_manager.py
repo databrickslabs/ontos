@@ -46,6 +46,7 @@ from src.models.ontology import (
     ConceptSearchResult
 )
 from src.repositories.semantic_models_repository import semantic_models_repo
+from src.controller.concept_alignment.types import CONCEPT_ALIGNMENT_CONTEXT
 from src.repositories.rdf_triples_repository import rdf_triples_repo
 from src.repositories.app_settings_repository import app_settings_repo
 from src.common.app_state import get_app_state_manager
@@ -1790,6 +1791,7 @@ class SemanticModelsManager(SearchableAsset):
                 META_CONTEXT,
                 "urn:app-entities",
                 "urn:semantic-links",
+                "urn:concept-alignments",
                 "",
             ):
                 continue
@@ -2264,7 +2266,8 @@ class SemanticModelsManager(SearchableAsset):
 
             # Human title from owl:Ontology / skos:ConceptScheme in this named graph (bundled TTLs, etc.)
             skip_title_contexts = frozenset(
-                ("urn:x-rdflib:default", "", "urn:meta:sources", "urn:semantic-links")
+                ("urn:x-rdflib:default", "", "urn:meta:sources", "urn:semantic-links",
+                 "urn:concept-alignments")
             )
             display_name: Optional[str] = None
             if context_str not in skip_title_contexts:
@@ -3130,6 +3133,29 @@ class SemanticModelsManager(SearchableAsset):
         except Exception as e:
             logger.warning(f"Failed to update the in-memory graph for {len(links)} semantic link(s): {e}")
 
+    def learn_concept_alignment(self, source_iri: str, predicate_iri: str, target_iri: str) -> None:
+        """Put an accepted concept alignment (``source`` skos:xMatch ``target``) into the
+        in-memory graph only: the caller wrote and committed its ``rdf_triples`` row (#2189)."""
+        self._apply_concept_alignment(source_iri, predicate_iri, target_iri, add=True)
+
+    def forget_concept_alignment(
+        self, source_iri: str, predicate_iri: str, target_iri: str
+    ) -> None:
+        self._apply_concept_alignment(source_iri, predicate_iri, target_iri, add=False)
+
+    def _apply_concept_alignment(
+        self, source_iri: str, predicate_iri: str, target_iri: str, *, add: bool
+    ) -> None:
+        try:
+            context = self._graph.get_context("urn:concept-alignments")
+            triple = (URIRef(source_iri), URIRef(predicate_iri), URIRef(target_iri))
+            (context.add if add else context.remove)(triple)
+            # No cache is invalidated: the concept list, taxonomies, stats, glossary search index
+            # and alignment profiles are built from typed concept subjects and per-concept
+            # triples, none of which is in this graph. neighbors() reads the graph live.
+        except Exception as e:
+            logger.warning("Failed to update the graph for a concept alignment: %s", e)
+
     def remove_entity_semantic_link_from_graph(self, entity_type: str, entity_id: str, iri: str) -> None:
         """Incrementally remove a single semantic link triple from the graph and database.
         
@@ -3487,6 +3513,9 @@ class SemanticModelsManager(SearchableAsset):
                 continue
             context_id = context.identifier
             context_name = str(context_id)
+            # Accepted alignments name concepts as subjects but define none of them.
+            if context_name == "urn:concept-alignments":
+                continue
             
             # Check if concept exists in this context
             concept_uri = URIRef(concept_iri)
@@ -5701,10 +5730,14 @@ class SemanticModelsManager(SearchableAsset):
         # drop out of list_current. Fall back to copying the subject's COMPLETE
         # current view into v2, stamped with the new version id, so v2 is never
         # empty. Skip the new version's own rows (there are none yet) and skip
-        # any row already owned by new_cv.id.
+        # any row already owned by new_cv.id. Accepted alignment links
+        # (urn:concept-alignments) are not part of the concept: they stay
+        # unowned, so a version never carries (or freezes) them.
         if copied == 0:
             for r in rdf_triples_repo.list_current_by_subject(self._db, concept_iri):
                 if r.concept_version_id == new_cv.id:
+                    continue
+                if r.context_name == CONCEPT_ALIGNMENT_CONTEXT:
                     continue
                 rdf_triples_repo.add_triple(
                     self._db,
@@ -7163,7 +7196,12 @@ class SemanticModelsManager(SearchableAsset):
             other_contexts = {
                 row.context_name
                 for row in existing_rows
-                if row.context_name and row.context_name != target_context
+                # The alignment links of a concept live in an internal context of their own
+                # (#2189): they are not a second scheme holding the concept. The other internal
+                # contexts hold entity or collection subjects, never a typed concept.
+                if row.context_name
+                and row.context_name != target_context
+                and row.context_name != CONCEPT_ALIGNMENT_CONTEXT
             }
             for other in sorted(other_contexts):
                 conflicts.append((subject_uri, other))

@@ -155,6 +155,8 @@ Do not infer beyond what the tools and corpus provide. It is always better to re
 - `search_tags`, `assign_tag_to_entity`, `list_entity_tags` — tags (namespace/tag_name format; missing namespace defaults to `default`).
 - `add_semantic_link`, `list_semantic_links`, `remove_semantic_link` — wire products/contracts to glossary concepts.
 - `execute_sparql_query`, `get_concept_hierarchy`, `get_concept_neighbors` — knowledge-graph traversal.
+- `list_concept_alignment_suggestions` — suggested SKOS matches of a concept to other
+  collections and bundled ontologies, with per-signal evidence (read-only).
 - `list_catalogs`, `get_catalog_details`, `list_schemas`, `explore_catalog_schema`, `get_table_schema` — Tier 3: raw Unity Catalog browsing.
 - `execute_analytics_query` — read-only SELECT against Databricks tables.
 - `get_data_product_costs` — cost rollups.

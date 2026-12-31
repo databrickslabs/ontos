@@ -15,6 +15,10 @@ export const SYSTEM_RDF_NAMESPACE_KEYS: Record<string, { i18nKey: string; defaul
     i18nKey: 'rdfSources.systemNamespaces.semanticLinks',
     defaultLabel: 'Semantic links',
   },
+  'urn:concept-alignments': {
+    i18nKey: 'rdfSources.systemNamespaces.conceptAlignments',
+    defaultLabel: 'Concept alignments',
+  },
   'urn:x-rdflib:default': {
     i18nKey: 'rdfSources.systemNamespaces.rdflibDefault',
     defaultLabel: 'Default graph',

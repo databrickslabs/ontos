@@ -1972,6 +1972,7 @@ Click on a concept to see:
 - **Properties**: Which business properties belong to this concept
 - **Related Concepts**: Parent/child and associated concepts
 - **Linked Assets**: Which contracts, schemas, and tables use this concept
+- **Suggested alignments**: Proposed `skos:exactMatch`, `skos:closeMatch` and `skos:broadMatch` links to concepts of other collections and the bundled ontologies, with the evidence for each (label, synonyms, parents, definition, embedding) and how much of that evidence applies to the pair. Accept stores the typed link; reject is remembered and the pair is not suggested again until you reset the rejections. Nothing is linked without an explicit accept.
 
 ### Quality Checks
 
@@ -3380,6 +3381,7 @@ The following tools are available through the MCP endpoint:
 | `get_concept_hierarchy` | Navigate concept hierarchies | `semantic:read` |
 | `get_concept_neighbors` | Discover related concepts | `semantic:read` |
 | `lint_ontology` | Check a semantic model for structural defects (read-only) | `semantic:read` |
+| `list_concept_alignment_suggestions` | List suggested SKOS alignments of a concept (read-only) | `semantic:read` |
 | `add_semantic_link` | Link entity to business concept | `semantic:write` |
 | `remove_semantic_link` | Remove semantic link | `semantic:write` |
 | `execute_sparql_query` | Run SPARQL query | `sparql:query` |

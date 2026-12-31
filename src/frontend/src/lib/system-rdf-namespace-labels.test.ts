@@ -38,6 +38,7 @@ describe('SYSTEM_RDF_NAMESPACE_KEY_SET', () => {
     for (const key of [
       'urn:meta:sources',
       'urn:semantic-links',
+      'urn:concept-alignments',
       'urn:x-rdflib:default',
       'urn:app-entities',
       'urn:demo',

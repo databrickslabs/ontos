@@ -34,6 +34,9 @@ interface ConceptNeighborhoodGraphProps {
   // Render mode. 'list' (default) shows a compact predicate/target list; 'graph'
   // shows the node-link canvas. The parent owns the toggle.
   view?: 'list' | 'graph'
+  // Bumped by the page after a change that adds or removes a relation of this
+  // concept elsewhere (e.g. an accepted alignment): the neighbours reload.
+  refreshNonce?: number
 }
 
 const PARENT_PREDICATE_FRAGMENTS = [
@@ -264,6 +267,7 @@ function ConceptNeighborhoodGraphInner({
   concept,
   onNavigate,
   view = 'list',
+  refreshNonce = 0,
 }: ConceptNeighborhoodGraphProps) {
   const { get } = useApi()
   const { t, i18n } = useTranslation(['semantic-models'])
@@ -298,7 +302,7 @@ function ConceptNeighborhoodGraphInner({
     return () => {
       cancelled = true
     }
-  }, [concept?.iri, get])
+  }, [concept?.iri, get, refreshNonce])
 
   const layout = useMemo<LayoutInput | null>(() => {
     if (!neighbors) return null

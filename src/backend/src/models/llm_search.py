@@ -99,6 +99,7 @@ class ToolName(str, Enum):
     GET_CONCEPT_HIERARCHY = "get_concept_hierarchy"
     GET_CONCEPT_NEIGHBORS = "get_concept_neighbors"
     LINT_ONTOLOGY = "lint_ontology"
+    LIST_CONCEPT_ALIGNMENT_SUGGESTIONS = "list_concept_alignment_suggestions"
     
     # Global search
     GLOBAL_SEARCH = "global_search"

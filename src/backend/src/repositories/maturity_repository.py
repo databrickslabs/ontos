@@ -11,6 +11,9 @@ from src.common.logging import get_logger
 
 logger = get_logger(__name__)
 
+# Entity ids per IN list (SQLite allows 999 bound variables)
+ID_CHUNK = 500
+
 # Entity types whose ladder doesn't include the shared ``all`` levels
 OWN_LADDER_ENTITY_TYPES = frozenset({"Asset", "AuthorityRelation"})
 # Entity types the shared ``all`` levels apply to
@@ -251,6 +254,92 @@ class MaturityLevelRepository:
                 .all()
             )
             found.extend((r.entity_id, r.gate_results_json) for r in rows)
+        return found
+
+    @staticmethod
+    def _latest_ranked(db: Session, entity_type: str, *columns, entity_ids=None):
+        """The latest snapshot of each entity of ``entity_type`` as a subquery with
+        ``columns`` and ``rn`` (1 = latest: newest ``evaluated_at``, ties by highest id).
+        ``entity_ids``: only the snapshots of these entities are ranked."""
+        query = (
+            db.query(
+                *columns,
+                func.row_number().over(
+                    partition_by=MaturitySnapshotDb.entity_id,
+                    order_by=(
+                        MaturitySnapshotDb.evaluated_at.desc(),
+                        MaturitySnapshotDb.id.desc(),
+                    ),
+                ).label("rn"),
+            )
+            .filter(MaturitySnapshotDb.entity_type == entity_type)
+        )
+        if entity_ids is not None:
+            query = query.filter(MaturitySnapshotDb.entity_id.in_(list(entity_ids)))
+        return query.subquery()
+
+    @staticmethod
+    def _chunks(entity_ids, size: int = ID_CHUNK):
+        ids = sorted(entity_ids)
+        return [ids[i:i + size] for i in range(0, len(ids), size)]
+
+    def latest_snapshot_levels(
+        self, db: Session, *, entity_type: str, entity_ids=None,
+    ) -> dict:
+        """``{entity_id: (achieved_level_order, achieved_level_name, total_levels)}`` of the
+        latest snapshot of every entity of ``entity_type``; no gate results are read.
+
+        ``entity_ids``: when not None, only these entities (queried in chunks).
+        """
+        found: dict = {}
+        for chunk in (self._chunks(entity_ids) if entity_ids is not None else [None]):
+            sub = self._latest_ranked(
+                db, entity_type,
+                MaturitySnapshotDb.entity_id.label("entity_id"),
+                MaturitySnapshotDb.achieved_level_order.label("achieved_level_order"),
+                MaturitySnapshotDb.achieved_level_name.label("achieved_level_name"),
+                MaturitySnapshotDb.total_levels.label("total_levels"),
+                entity_ids=chunk,
+            )
+            rows = db.query(
+                sub.c.entity_id, sub.c.achieved_level_order, sub.c.achieved_level_name,
+                sub.c.total_levels,
+            ).filter(sub.c.rn == 1).all()
+            found.update({r.entity_id: (r.achieved_level_order, r.achieved_level_name,
+                                        r.total_levels) for r in rows})
+        return found
+
+    def latest_gate_results(
+        self, db: Session, *, entity_type: str, below_level_order: Optional[int] = None,
+        entity_ids=None,
+    ) -> dict:
+        """``{entity_id: (achieved_level_order, gate_results_json)}`` of the latest snapshot
+        of each entity that evaluated with levels (``total_levels > 0``).
+
+        ``below_level_order``: leaves out the entities whose latest snapshot reached that
+        level or a higher one (nothing left to fail), so their gate text isn't read.
+        ``entity_ids``: when not None, only these entities (queried in chunks).
+        """
+        found: dict = {}
+        for chunk in (self._chunks(entity_ids) if entity_ids is not None else [None]):
+            sub = self._latest_ranked(
+                db, entity_type,
+                MaturitySnapshotDb.entity_id.label("entity_id"),
+                MaturitySnapshotDb.achieved_level_order.label("achieved_level_order"),
+                MaturitySnapshotDb.total_levels.label("total_levels"),
+                MaturitySnapshotDb.gate_results_json.label("gate_results_json"),
+                entity_ids=chunk,
+            )
+            query = db.query(sub.c.entity_id, sub.c.achieved_level_order,
+                             sub.c.gate_results_json)
+            query = query.filter(sub.c.rn == 1, sub.c.total_levels > 0)
+            if below_level_order is not None:
+                query = query.filter(
+                    (sub.c.achieved_level_order.is_(None))
+                    | (sub.c.achieved_level_order < below_level_order)
+                )
+            found.update({r.entity_id: (r.achieved_level_order, r.gate_results_json)
+                          for r in query.all()})
         return found
 
     def get_latest_snapshot(self, db: Session, *, entity_type: str,

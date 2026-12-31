@@ -1,0 +1,73 @@
+{
+  "title": "Scorecard de maturité",
+  "description": "Combien de tables et de vues atteignent chaque niveau de maturité, d'après les dernières évaluations enregistrées. Rien n'est évalué à l'ouverture de cette page.",
+  "filters": {
+    "domain": "Domaine",
+    "allDomains": "Tous les domaines",
+    "catalog": "Catalogue",
+    "schema": "Schéma",
+    "assetType": "Type d'actif",
+    "allTypes": "Tables et vues",
+    "types": {
+      "table": "Tables",
+      "view": "Vues",
+      "metric_view": "Vues de métriques"
+    },
+    "apply": "Appliquer",
+    "reset": "Réinitialiser",
+    "schemaNeedsCatalog": "Un schéma nécessite un catalogue"
+  },
+  "groupBy": {
+    "label": "Regrouper par",
+    "domain": "Domaine",
+    "catalog": "Catalogue",
+    "schema": "Schéma"
+  },
+  "summary": {
+    "total": "Actifs dans le périmètre",
+    "atOrAbove": "Au niveau {{level}} ou plus",
+    "atOrAboveFirst": "Au premier niveau ou plus",
+    "evaluated": "Évalués",
+    "neverEvaluated": "Jamais évalués",
+    "belowFirst": "Sous le premier niveau",
+    "ofTotal": "sur {{total}} actifs"
+  },
+  "distribution": {
+    "title": "Répartition par niveau",
+    "neverEvaluated": "Jamais évalués",
+    "belowFirst": "Sous le premier niveau"
+  },
+  "neverHint": "Les actifs jamais évalués sont comptés à part. Lancez l'évaluation en masse dans les paramètres pour combler l'écart.",
+  "neverHintLink": "Ouvrir les paramètres des niveaux de maturité",
+  "breakdown": {
+    "title": "Détail par {{group}}",
+    "group": "Groupe",
+    "total": "Actifs",
+    "never": "Jamais évalués",
+    "below": "Sous le premier niveau",
+    "pct": "Premier niveau ou plus",
+    "noDomain": "Sans domaine",
+    "unknown": "Emplacement inconnu",
+    "empty": "Aucun actif ne correspond aux filtres.",
+    "export": "Exporter en CSV",
+    "showing": "{{shown}} groupes sur {{total}}"
+  },
+  "gates": {
+    "title": "Principaux gates en échec",
+    "description": "Gates obligatoires du niveau suivant qui échouent pour le plus d'actifs. Corriger le premier débloque le plus de tables.",
+    "gate": "Gate",
+    "level": "Niveau",
+    "failing": "Actifs en échec",
+    "notEvaluated": "Non évalué",
+    "empty": "Aucun gate en échec dans ce périmètre."
+  },
+  "states": {
+    "loading": "Chargement du scorecard...",
+    "error": "Impossible de charger le scorecard.",
+    "retry": "Réessayer",
+    "noLevels": "Aucun niveau de maturité n'est encore défini pour les tables et les vues."
+  },
+  "errors": {
+    "maturity_scorecard_param_invalid": "L'un des filtres n'est pas valide."
+  }
+}

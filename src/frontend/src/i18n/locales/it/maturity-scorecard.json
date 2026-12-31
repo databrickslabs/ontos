@@ -1,0 +1,73 @@
+{
+  "title": "Scorecard di maturità",
+  "description": "Quante tabelle e viste raggiungono ogni livello di maturità, in base alle ultime valutazioni salvate. All'apertura di questa pagina non viene valutato nulla.",
+  "filters": {
+    "domain": "Dominio",
+    "allDomains": "Tutti i domini",
+    "catalog": "Catalogo",
+    "schema": "Schema",
+    "assetType": "Tipo di asset",
+    "allTypes": "Tabelle e viste",
+    "types": {
+      "table": "Tabelle",
+      "view": "Viste",
+      "metric_view": "Viste di metriche"
+    },
+    "apply": "Applica",
+    "reset": "Reimposta",
+    "schemaNeedsCatalog": "Uno schema richiede un catalogo"
+  },
+  "groupBy": {
+    "label": "Raggruppa per",
+    "domain": "Dominio",
+    "catalog": "Catalogo",
+    "schema": "Schema"
+  },
+  "summary": {
+    "total": "Asset nell'ambito",
+    "atOrAbove": "Al livello {{level}} o superiore",
+    "atOrAboveFirst": "Al primo livello o superiore",
+    "evaluated": "Valutati",
+    "neverEvaluated": "Mai valutati",
+    "belowFirst": "Sotto il primo livello",
+    "ofTotal": "su {{total}} asset"
+  },
+  "distribution": {
+    "title": "Distribuzione per livello",
+    "neverEvaluated": "Mai valutati",
+    "belowFirst": "Sotto il primo livello"
+  },
+  "neverHint": "Gli asset mai valutati sono contati a parte. Esegui la valutazione in blocco nelle impostazioni per colmare la lacuna.",
+  "neverHintLink": "Apri le impostazioni dei livelli di maturità",
+  "breakdown": {
+    "title": "Dettaglio per {{group}}",
+    "group": "Gruppo",
+    "total": "Asset",
+    "never": "Mai valutati",
+    "below": "Sotto il primo livello",
+    "pct": "Primo livello o superiore",
+    "noDomain": "Nessun dominio",
+    "unknown": "Posizione sconosciuta",
+    "empty": "Nessun asset corrisponde ai filtri.",
+    "export": "Esporta CSV",
+    "showing": "{{shown}} gruppi su {{total}}"
+  },
+  "gates": {
+    "title": "Gate che falliscono più spesso",
+    "description": "Gate obbligatori del livello successivo che falliscono per più asset. Correggere il primo sblocca più tabelle.",
+    "gate": "Gate",
+    "level": "Livello",
+    "failing": "Asset che falliscono",
+    "notEvaluated": "Non valutato",
+    "empty": "Nessun gate fallito in questo ambito."
+  },
+  "states": {
+    "loading": "Caricamento dello scorecard...",
+    "error": "Impossibile caricare lo scorecard.",
+    "retry": "Riprova",
+    "noLevels": "Non sono ancora definiti livelli di maturità per tabelle e viste."
+  },
+  "errors": {
+    "maturity_scorecard_param_invalid": "Uno dei filtri non è valido."
+  }
+}

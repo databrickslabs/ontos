@@ -102,5 +102,9 @@
   "metadata-generation": {
     "name": "Metadatageneratie",
     "description": "Genereer, beoordeel en pas Unity Catalog-beschrijvingen toe met dbxmetagen."
+  },
+  "maturity-scorecard": {
+    "name": "Volwassenheidsscorecard",
+    "description": "Dekking van volwassenheidsniveaus per domein, catalogus en schema."
   }
 }

@@ -15,6 +15,7 @@ import {
     ShoppingCart,
     ClipboardList,
     Sparkles,
+    Gauge,
     type LucideIcon,
   } from 'lucide-react';
   
@@ -157,6 +158,18 @@ import {
       group: 'Govern',
       maturity: 'beta',
       showInLanding: true,
+    },
+    {
+      id: 'maturity-scorecard',
+      name: 'Maturity scorecard',
+      path: '/maturity-scorecard',
+      description: 'Coverage of maturity levels by domain, catalog and schema.',
+      icon: Gauge,
+      group: 'Govern',
+      maturity: 'beta',
+      showInLanding: false,
+      // No permission of its own: it counts the assets the user may read
+      permissionId: 'assets',
     },
     {
       id: 'master-data',

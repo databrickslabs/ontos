@@ -56,4 +56,21 @@ describe('tag sync config entries', () => {
     ]);
     expect(configs).toEqual([name]);
   });
+
+  it('keeps the certification entry and its settings when another entry is edited', () => {
+    const certification: TagSyncConfig = {
+      entity_type: 'certification', mapping: 'certification_status', enabled: false,
+      tag_key_format: 'system.certification_status',
+      tag_value_format: '{CERTIFICATION.STATUS}',
+      min_level: 2, deprecated_statuses: ['deprecated'], source_of_truth: true,
+    };
+    const configs = [name, lifecycle, certification];
+
+    const next = upsertEntry(configs, findEntryIndex(configs, 'data_product'), name,
+      { enabled: false });
+
+    expect(next[2]).toEqual(certification);
+    expect(next[0].enabled).toBe(false);
+    expect(next).toHaveLength(3);
+  });
 });

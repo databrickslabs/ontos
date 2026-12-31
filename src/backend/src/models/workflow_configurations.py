@@ -5,7 +5,7 @@ Defines the schema for configurable workflow parameters.
 """
 
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class WorkflowParameterDefinition(BaseModel):
@@ -102,7 +102,8 @@ class TagSyncConfig(BaseModel):
     entity_type: str = Field(
         ...,
         description=(
-            "Entity type: semantic_assignment, data_domain, data_contract, data_product, asset"
+            "Entity type: semantic_assignment, data_domain, data_contract, data_product, asset,"
+            " certification"
         ),
     )
     enabled: bool = Field(True, description="Whether syncing is enabled for this entity type")
@@ -117,13 +118,38 @@ class TagSyncConfig(BaseModel):
         ),
     )
 
+    min_level: Optional[int] = Field(
+        None, description="certification entries: lowest certification level mapped to certified"
+    )
+    deprecated_statuses: Optional[List[str]] = Field(
+        None, description="certification entries: lifecycle statuses mapped to deprecated"
+    )
+    source_of_truth: Optional[bool] = Field(
+        None, description="certification entries: overwrite a different value set in Unity "
+                          "Catalog (default false: report it as drift and leave it)"
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _certification_is_off_unless_enabled(cls, data: Any) -> Any:
+        """A ``certification`` entry sent without ``enabled`` is off, not on like the others:
+        writing the system tag is not checked on a workspace yet."""
+        if (isinstance(data, dict) and data.get("entity_type") == "certification"
+                and "enabled" not in data):
+            return {**data, "enabled": False}
+        return data
+
     @staticmethod
-    def validate_tag_key(key: str) -> None:
+    def validate_tag_key(key: str, entity_type: Optional[str] = None) -> None:
         """Validate tag key against UC governed tag constraints.
 
         Tag keys cannot contain: commas, periods, colons, hyphens, forward slashes,
-        backticks, equals signs, or leading/trailing spaces.
+        backticks, equals signs, or leading/trailing spaces. The Unity Catalog system tag
+        ``system.certification_status`` keeps its dot, for a ``certification`` entry only:
+        no other entry may write into it.
         """
+        if entity_type == "certification" and key == "system.certification_status":
+            return
         invalid_chars = [',', '.', ':', '-', '/', '`', '=']
         for char in invalid_chars:
             if char in key:

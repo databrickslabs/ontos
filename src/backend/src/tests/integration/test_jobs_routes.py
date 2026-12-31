@@ -114,12 +114,13 @@ class TestTagSyncConfigurationUpgrade:
         response = client.get(self.URL)
 
         assert put.status_code == 200
-        # The defaults the list lacks are added, disabled: asset maturity (#1316) and
-        # the UC domain presence tag (#600)
+        # The defaults the list lacks are added, disabled: asset maturity (#1316), the UC
+        # domain presence tag (#600) and the certification status (#1835)
         returned = response.json()["configuration"]["tag_sync_configs"]
         assert returned[:3] == configs
         assert [(c["mapping"], c["enabled"]) for c in returned[3:]] == [
             ("maturity", False), ("uc_domain_presence", False),
+            ("certification_status", False),
         ]
 
 

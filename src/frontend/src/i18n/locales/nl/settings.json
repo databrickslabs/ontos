@@ -343,9 +343,10 @@
     },
     "workspaceDeploymentPath": {
       "label": "Workspace Deployment Pad",
-      "placeholder": "/Workspace/Users/user@domain.com/ontos-workflows",
+      "placeholder": "/Workspace/Users/<service-principal-application-id>/ontos-workflows",
       "help": "Pad in Databricks workspace waar workflow bestanden worden gedeployed voor achtergrond jobs.",
-      "requiredHint": "Stel het deployment pad hierboven in om workflows in te schakelen."
+      "requiredHint": "Stel het deployment pad hierboven in om workflows in te schakelen.",
+      "details": "Vereist wanneer Ontos als Databricks App draait. Ontos uploadt de code van elke workflow naar deze map en de jobs voeren die daar uit, als de service principal van de app; bij het opslaan van een nieuw pad worden de geïnstalleerde workflows opnieuw uitgerold. Gebruik een map waarin alleen de service principal van de app en de workspace-beheerders kunnen schrijven, bijvoorbeeld in de thuismap van de service principal: /Workspace/Users/<service-principal-application-id>/ontos-workflows."
     },
     "availableWorkflows": {
       "label": "Beschikbare Workflows",
@@ -385,6 +386,12 @@
       "status": "Status",
       "success": "Succes",
       "timedOut": "Time-out"
+    },
+    "errors": {
+      "workspace_deployment_path_required": "Stel hierboven het Workspace Deployment Path in voordat u workflows inschakelt of start. Zonder dit pad voert een job code uit de container van de app uit, die een jobcluster niet kan lezen."
+    },
+    "warnings": {
+      "workflows_not_redeployed": "Het nieuwe Workspace Deployment Path is opgeslagen, maar deze geïnstalleerde workflows konden er niet opnieuw naartoe worden uitgerold: {{workflows}}. Schakel ze uit en weer in, of controleer of de service principal van de app naar het pad kan schrijven."
     }
   },
   "jobsActions": {
@@ -417,7 +424,8 @@
     },
     "expandDetails": "Details uitklappen",
     "collapseDetails": "Details inklappen",
-    "stateMessage": "Statusbericht:"
+    "stateMessage": "Statusbericht:",
+    "codeNotFoundHint": "De job kon zijn code niet lezen. Stel het Workspace Deployment Path in onder Instellingen → Jobs en sla op: Ontos uploadt dan de code van de geïnstalleerde workflows daarheen en laat hun jobs ernaar verwijzen."
   },
   "roles": {
     "title": "Rolgebaseerde Toegangscontrole",

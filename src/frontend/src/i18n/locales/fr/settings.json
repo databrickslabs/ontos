@@ -336,9 +336,10 @@
     },
     "workspaceDeploymentPath": {
       "label": "Chemin de déploiement du workspace",
-      "placeholder": "/Workspace/Users/user@domain.com/ontos-workflows",
+      "placeholder": "/Workspace/Users/<service-principal-application-id>/ontos-workflows",
       "help": "Chemin dans le workspace Databricks où les fichiers de workflow sont déployés pour les jobs en arrière-plan.",
-      "requiredHint": "Définissez le chemin de déploiement ci-dessus pour activer les workflows."
+      "requiredHint": "Définissez le chemin de déploiement ci-dessus pour activer les workflows.",
+      "details": "Obligatoire quand Ontos s'exécute en tant que Databricks App. Ontos téléverse le code de chaque workflow dans ce dossier et ses jobs l'exécutent depuis cet emplacement, en tant que service principal de l'app ; enregistrer un nouveau chemin redéploie les workflows installés. Utilisez un dossier dans lequel seuls le service principal de l'app et les administrateurs du workspace peuvent écrire, par exemple dans le dossier personnel du service principal : /Workspace/Users/<service-principal-application-id>/ontos-workflows."
     },
     "availableWorkflows": {
       "label": "Workflows disponibles",
@@ -378,6 +379,12 @@
       "status": "Statut",
       "success": "Succès",
       "timedOut": "Temps dépassé"
+    },
+    "errors": {
+      "workspace_deployment_path_required": "Définissez le Workspace Deployment Path ci-dessus avant d'activer ou de démarrer des workflows. Sans lui, un job exécute du code du conteneur de l'app, qu'un cluster de jobs ne peut pas lire."
+    },
+    "warnings": {
+      "workflows_not_redeployed": "Le nouveau Workspace Deployment Path a été enregistré, mais ces workflows installés n'ont pas pu y être redéployés : {{workflows}}. Désactivez-les puis réactivez-les, ou vérifiez que le service principal de l'app peut écrire dans le chemin."
     }
   },
   "jobsActions": {
@@ -410,7 +417,8 @@
     },
     "expandDetails": "Développer les détails",
     "collapseDetails": "Réduire les détails",
-    "stateMessage": "Message d'état :"
+    "stateMessage": "Message d'état :",
+    "codeNotFoundHint": "Le job n'a pas pu lire son code. Définissez le Workspace Deployment Path dans Paramètres → Jobs et enregistrez : Ontos y téléverse alors le code des workflows installés et y fait pointer leurs jobs."
   },
   "roles": {
     "title": "Contrôle d'accès basé sur les rôles",

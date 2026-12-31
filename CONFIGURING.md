@@ -8,6 +8,7 @@ This document covers all configuration options for running Ontos, including envi
 - [Database Configuration](#database-configuration)
 - [Local PostgreSQL Setup](#local-postgresql-setup)
 - [Lakebase Setup (Production)](#lakebase-setup-production)
+- [Background Jobs Setup](#background-jobs-setup)
 - [AI Features (Unity Gateway)](#ai-features-unity-gateway)
 - [Default Application Roles](#default-application-roles)
 
@@ -274,6 +275,56 @@ Reference the Lakebase instance in your `app.yaml`:
 - Only authenticated Databricks principals can connect
 - Service principal names are never hardcoded in configuration
 - You can optionally tighten permissions after first deploy
+
+---
+
+## Background Jobs Setup
+
+Background workflows (Data Quality Checks, DQX Profile Datasets, Compliance Checks and the
+others under **Settings → Jobs**) run as Databricks jobs on a job cluster or serverless
+compute, not in the app. A job cluster can't read the app's container
+(`/app/python/source_code/...`), so on a deployed app the workflows' code has to be in the
+workspace first.
+
+1. **Set the Workspace Deployment Path** under **Settings → Jobs** (or the
+   `WORKSPACE_DEPLOYMENT_PATH` environment variable), before enabling a workflow. When you
+   enable a workflow, Ontos uploads its code there and the job runs it from there, as the
+   app's service principal. Use a workspace folder that only the app's service principal
+   and workspace admins can write to, so no other user can change the code the jobs run,
+   for example a folder in the service principal's home folder:
+   `/Workspace/Users/<service-principal-application-id>/<app-name>-workflows`. Don't use
+   a folder other users can write to, such as one under `/Workspace/Shared`, or a user's
+   own home folder. The value is stored in the app's database (`app_settings`), so it
+   survives restarts.
+   - On a deployed app, Ontos refuses to enable a workflow while the path is empty, and to
+     start a job whose code is still in the app container
+     (`workspace_deployment_path_required`), instead of creating or running a job that fails.
+   - Saving the Jobs screen with a path uploads the code of every installed workflow whose
+     job runs code from elsewhere (the app container, or an earlier path) and points that
+     job's tasks at it; the job's schedule, compute and other settings stay as they are. A
+     job installed before the path was set therefore works after the save, without
+     disabling and re-enabling it. If a redeploy fails (e.g. the service principal can't
+     write to the folder), the save says which workflows to disable and re-enable; saving
+     again retries them.
+2. **Grant the app's service principal access to the data the jobs use.** The jobs run as
+   the app's service principal (`run_as`, its application ID). Grant it `USE CATALOG` and
+   `USE SCHEMA` on the catalogs and schemas the workflows work on, and `SELECT` on the
+   tables they read, for example:
+
+   ```sql
+   GRANT USE CATALOG ON CATALOG <catalog> TO `<application-id>`;
+   GRANT USE SCHEMA ON SCHEMA <catalog>.<schema> TO `<application-id>`;
+   GRANT SELECT ON SCHEMA <catalog>.<schema> TO `<application-id>`;
+   ```
+3. **Check that the code was deployed** before starting a job: the folder contains one
+   sub-folder per enabled workflow (e.g. `<path>/data_quality_checks/data_quality_checks.py`).
+   `databricks workspace list <path>` shows them.
+
+A local run (not a Databricks App) derives the code's path from the checkout, as before;
+set `WORKSPACE_APP_PATH` or `WORKSPACE_DEPLOYMENT_PATH` there to run real jobs.
+
+If a job's run history shows *"Cannot read the python file ..."*, the job was installed
+without the path: set it and save (see step 1).
 
 ---
 

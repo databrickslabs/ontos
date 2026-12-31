@@ -336,9 +336,10 @@
     },
     "workspaceDeploymentPath": {
       "label": "ワークスペースデプロイパス",
-      "placeholder": "/Workspace/Users/user@domain.com/ontos-workflows",
+      "placeholder": "/Workspace/Users/<service-principal-application-id>/ontos-workflows",
       "help": "バックグラウンドジョブ用のワークフローファイルがデプロイされるDatabricksワークスペース内のパス。",
-      "requiredHint": "ワークフローを有効化するには、上記のデプロイパスを設定してください。"
+      "requiredHint": "ワークフローを有効化するには、上記のデプロイパスを設定してください。",
+      "details": "Ontos を Databricks App として実行する場合は必須です。Ontos は各ワークフローのコードをこのフォルダーにアップロードし、そのジョブはアプリのサービスプリンシパルとしてここからコードを実行します。新しいパスを保存すると、インストール済みのワークフローが再デプロイされます。アプリのサービスプリンシパルとワークスペース管理者だけが書き込めるフォルダーを指定してください (例: サービスプリンシパルのホームフォルダー内の /Workspace/Users/<service-principal-application-id>/ontos-workflows)。"
     },
     "availableWorkflows": {
       "label": "利用可能なワークフロー",
@@ -378,6 +379,12 @@
       "status": "ステータス",
       "success": "成功",
       "timedOut": "タイムアウト"
+    },
+    "errors": {
+      "workspace_deployment_path_required": "ワークフローを有効化または開始する前に、上の Workspace Deployment Path を設定してください。設定しないと、ジョブはアプリのコンテナー内のコードを実行しようとしますが、ジョブクラスターはそれを読み取れません。"
+    },
+    "warnings": {
+      "workflows_not_redeployed": "新しい Workspace Deployment Path は保存されましたが、次のインストール済みワークフローをそこへ再デプロイできませんでした: {{workflows}}。無効化してから再度有効化するか、アプリのサービスプリンシパルがそのパスに書き込めるか確認してください。"
     }
   },
   "jobsActions": {
@@ -410,7 +417,8 @@
     },
     "expandDetails": "詳細を展開",
     "collapseDetails": "詳細を折りたたむ",
-    "stateMessage": "状態メッセージ:"
+    "stateMessage": "状態メッセージ:",
+    "codeNotFoundHint": "ジョブがコードを読み取れませんでした。設定 → ジョブ で Workspace Deployment Path を設定して保存してください。Ontos がインストール済みワークフローのコードをそこへアップロードし、ジョブの参照先を切り替えます。"
   },
   "roles": {
     "title": "ロールベースのアクセス制御",

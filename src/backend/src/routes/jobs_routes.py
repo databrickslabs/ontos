@@ -16,6 +16,7 @@ from src.common.manager_dependencies import (
 from src.common.database import get_db
 from src.controller.jobs_manager import (
     JobRunAsError, JobsManager, ScheduleCronError, WorkflowConfigPushError,
+    WorkspaceDeploymentPathRequiredError,
     WorkflowConfigStaleError, WorkflowConfigurationError,
 )
 from src.controller.notifications_manager import NotificationsManager
@@ -292,6 +293,11 @@ async def start_workflow(
         success = True
         details["run_id"] = run_id
         return {"run_id": run_id}
+    except WorkspaceDeploymentPathRequiredError as e:
+        details["exception"] = {"type": "WorkspaceDeploymentPathRequiredError", "code": e.code}
+        raise HTTPException(
+            status_code=400, detail={"code": e.code, "message": str(e), "params": e.params},
+        )
     except HTTPException as e:
         details["exception"] = {
             "type": "HTTPException",

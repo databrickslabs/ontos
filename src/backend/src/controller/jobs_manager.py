@@ -112,6 +112,23 @@ class WorkflowConfigPushError(Exception):
         )
 
 
+class WorkspaceDeploymentPathRequiredError(RuntimeError):
+    """A deployed Databricks App has no WORKSPACE_DEPLOYMENT_PATH (#238).
+
+    Its jobs would run the code in the app container, which a job cluster can't
+    read ("Cannot read the python file"). ``code``/``params`` are the API error.
+    """
+    code = "workspace_deployment_path_required"
+
+    def __init__(self, workflow_id: str):
+        super().__init__(
+            "Set the Workspace Deployment Path under Settings > Jobs before enabling or "
+            "starting workflows: without it the job would run code from the app's "
+            "container, which a job cluster can't read."
+        )
+        self.params = {"workflowId": workflow_id}
+
+
 class JobRunAsError(RuntimeError):
     """The app's service principal isn't known, so a job can't be created or updated
     with run_as. Raised before any job call (fail closed)."""
@@ -390,7 +407,69 @@ class JobsManager(ThreadBoundDb):
             )
         return jobs.JobRunAs(service_principal_name=str(client_id).strip())
 
+    _CURRENT = object()
+
+    def deployment_path_required(self, deployment_path: Any = _CURRENT) -> bool:
+        """Whether a job created now couldn't reach its code: a deployed Databricks App
+        without WORKSPACE_DEPLOYMENT_PATH (or WORKSPACE_APP_PATH). ``deployment_path``:
+        the path a save is about to store, instead of the current one. A local run
+        derives the path from this file, as before."""
+        if self._settings is None:
+            return False
+        if deployment_path is self._CURRENT:
+            deployment_path = getattr(self._settings, 'WORKSPACE_DEPLOYMENT_PATH', None)
+        if deployment_path or getattr(self._settings, 'WORKSPACE_APP_PATH', None):
+            return False
+        from src.common.config import running_on_databricks_app
+        return running_on_databricks_app() is not None
+
+    _CODE_FIELDS = (('spark_python_task', 'python_file'), ('notebook_task', 'notebook_path'))
+
+    @classmethod
+    def _task_code_path(cls, task: Any) -> Optional[str]:
+        """The script or notebook path of a job task, if it has one."""
+        for attr, field in cls._CODE_FIELDS:
+            path = getattr(getattr(task, attr, None), field, None)
+            if isinstance(path, str) and path:
+                return path
+        return None
+
+    def _job_code_paths(self, job_id: int) -> List[str]:
+        job = self._client.jobs.get(job_id=job_id)
+        tasks = getattr(getattr(job, 'settings', None), 'tasks', None) or []
+        return [p for p in (self._task_code_path(t) for t in tasks) if p]
+
+    def job_code_outside(self, job_id: int, base_path: str) -> bool:
+        """Whether an installed job runs code from outside ``base_path`` (e.g. the app
+        container, or an earlier deployment path). False when the job can't be read."""
+        base = base_path.rstrip('/') + '/'
+        try:
+            return any(not p.startswith(base) for p in self._job_code_paths(job_id))
+        except Exception as e:
+            logger.warning("Could not read the tasks of job %s: %s", job_id, e)
+            return False
+
+    def _require_reachable_job_code(self, job_id: int, workflow_id: str) -> None:
+        """Refuse to start a job of a deployed app whose code is in the app container:
+        a job cluster can't read it, so the run could only fail (#238)."""
+        from src.common.config import running_on_databricks_app
+        if running_on_databricks_app() is None:
+            return
+        if self.job_code_outside(job_id, str(Path(__file__).parent.parent)):
+            return  # not (only) container code
+        try:
+            in_container = bool(self._job_code_paths(job_id))
+        except Exception:
+            return
+        if in_container:
+            raise WorkspaceDeploymentPathRequiredError(workflow_id)
+
+    def _require_deployment_path(self, workflow_id: str) -> None:
+        if self.deployment_path_required():
+            raise WorkspaceDeploymentPathRequiredError(workflow_id)
+
     def install_workflow(self, workflow_id: str, *, job_cluster_id: Optional[str] = None) -> int:
+        self._require_deployment_path(workflow_id)
         run_as = self._run_as()  # before any code deploy or job call
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=job_cluster_id)
         self._deploy_workflow_code(workflow_id, wf_def)
@@ -545,7 +624,52 @@ class JobsManager(ThreadBoundDb):
             return None
         return jobs.QueueSettings(enabled=bool(queue['enabled']))
 
+    def redeploy_workflow(self, workflow_id: str, job_id: int) -> None:
+        """Upload an installed workflow's code to the deployment path and point its
+        job's tasks at it, e.g. after WORKSPACE_DEPLOYMENT_PATH was set or changed (#238).
+
+        Only the tasks' script/notebook paths and the job parameters (which name the
+        uploaded backend source) change; the tasks are copied from the job as it is,
+        so its compute, environments, schedule, pause state and other edits stay.
+        Raises when the code can't be uploaded or the job's tasks don't match the
+        definition (nothing is changed then).
+        """
+        self._require_deployment_path(workflow_id)
+        if self._workspace_deployer is None:
+            raise RuntimeError("No workspace deployer for the deployment path; the code was not uploaded")
+        wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=None)
+        wanted = {}  # task key -> its code path under the deployment path
+        for t in wf_def.get('tasks') or []:
+            for attr, field in self._CODE_FIELDS:
+                part = t.get(attr) if isinstance(t, dict) else None
+                if isinstance(part, dict) and part.get(field):
+                    wanted[t.get('task_key')] = part[field]
+                    break
+        job = self._client.jobs.get(job_id=job_id)
+        tasks = list(getattr(job.settings, 'tasks', None) or [])
+        by_key = {getattr(t, 'task_key', None): t for t in tasks}
+        # has_more: over 100 tasks, the list is cut; an update must never write part of it
+        if getattr(job, 'has_more', False) or any(
+            self._task_code_path(by_key.get(key)) is None for key in wanted
+        ):
+            raise RuntimeError(f"Job {job_id} doesn't have the tasks of workflow '{workflow_id}'")
+        self._deploy_workflow_code(workflow_id, wf_def)
+        for key, path in wanted.items():
+            task = by_key[key]
+            if getattr(getattr(task, 'spark_python_task', None), 'python_file', None):
+                task.spark_python_task.python_file = path
+            else:
+                task.notebook_task.notebook_path = path
+        self._client.jobs.update(
+            job_id=job_id,
+            new_settings=jobs.JobSettings(
+                tasks=tasks,
+                parameters=self._build_persisted_job_parameters(workflow_id, wf_def),
+            ),
+        )
+
     def update_workflow(self, workflow_id: str, job_id: int, *, job_cluster_id: Optional[str] = None) -> None:
+        self._require_deployment_path(workflow_id)
         run_as = self._run_as()  # before any job call
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=job_cluster_id)
 
@@ -733,6 +857,8 @@ class JobsManager(ThreadBoundDb):
         Returns:
             run_id: Databricks run ID
         """
+        # A deployed app's job whose code is in the app container can only fail (#238)
+        self._require_reachable_job_code(job_id, workflow_id or job_name or str(job_id))
         # Prepare run_now arguments
         run_now_kwargs = {"job_id": job_id}
         

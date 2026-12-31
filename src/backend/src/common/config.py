@@ -156,7 +156,9 @@ class Settings(BaseSettings):
     WORKSPACE_APP_PATH: Optional[str] = Field(None, env='WORKSPACE_APP_PATH')
     # Workspace path where workflow code should be deployed for containerized Databricks Apps
     # This is where the JobsManager will copy workflow folders before creating jobs
-    # Example: /Workspace/Users/user@domain.com/ontos-workflows
+    # Use a folder only the app's service principal and workspace admins can write to
+    # (the jobs run this code as the service principal), e.g.
+    # /Workspace/Users/<service-principal-application-id>/ontos-workflows
     # If not set, falls back to WORKSPACE_APP_PATH or __file__ derivation
     WORKSPACE_DEPLOYMENT_PATH: Optional[str] = Field(None, env='WORKSPACE_DEPLOYMENT_PATH')
     # Number of days to look back when polling for job runs (for backfilling missed runs)

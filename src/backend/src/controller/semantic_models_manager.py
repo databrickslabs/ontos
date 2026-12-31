@@ -1,4 +1,4 @@
-from typing import List, Optional, Dict, Any, Tuple
+from typing import List, Optional, Dict, Any, Set, Tuple
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from rdflib import Graph, ConjunctiveGraph, Dataset
@@ -1243,6 +1243,18 @@ class SemanticModelsManager(SearchableAsset):
             concept_versions_repo.delete_for_collection(self._db, context_name)
         except Exception as e:
             logger.warning(f"Failed to delete concept_version rows for semantic model '{model.name}': {e}")
+
+        # The lint decisions made on the model's findings go with it. In a
+        # savepoint: on Postgres a failed statement would otherwise abort the
+        # whole transaction, and the model delete below would fail with it.
+        try:
+            from src.repositories.ontology_lint_repository import ontology_lint_repo
+            with self._db.begin_nested():
+                ontology_lint_repo.delete_for_model(self._db, context_name)
+        except Exception as e:
+            logger.warning(
+                "Failed to delete lint decisions for semantic model '%s': %s", model.name, e
+            )
 
         # Delete from database
         obj = semantic_models_repo.remove(self._db, id=model_id)
@@ -3742,13 +3754,19 @@ class SemanticModelsManager(SearchableAsset):
         Matching on the shipped file stems (not on the ``urn:taxonomy:`` prefix)
         matters: user-created taxonomy collections share that prefix.
         """
-        names: set = set(self.bundled_taxonomy_names())
         try:
-            for m in semantic_models_repo.get_multi(self._db, skip=0, limit=10_000):
-                if (m.created_by or "") == "system@startup":
-                    names.add(_sanitize_context_name(m.name))
+            models = semantic_models_repo.get_multi(self._db, skip=0, limit=10_000)
         except Exception as e:
             logger.debug(f"Could not load semantic models for system-source detection: {e}")
+            models = []
+        return self._system_source_names_of(models)
+
+    def _system_source_names_of(self, models: List[Any]) -> set:
+        """``get_system_source_names`` over model rows the caller already read."""
+        names: set = set(self.bundled_taxonomy_names())
+        for m in models:
+            if (m.created_by or "") == "system@startup":
+                names.add(_sanitize_context_name(m.name))
         return names
 
     def get_grouped_concepts(self) -> Dict[str, List[OntologyConcept]]:
@@ -4113,6 +4131,330 @@ class SemanticModelsManager(SearchableAsset):
                 return coll
         return None
 
+    # ========================================================================
+    # ONTOLOGY LINT (structural quality checks, see ontology_lint.py)
+    # ========================================================================
+
+    def _lint_origins(self) -> Dict[str, Any]:
+        """What tells an imported vocabulary from an authored model, read once
+        for a whole lint run: the system source names, and for each uploaded
+        model's context whether it came from the industry library."""
+        rows = semantic_models_repo.get_multi(self._db, skip=0, limit=10_000)
+        models: Dict[str, bool] = {}
+        for model in rows:
+            iri = f"urn:semantic-model:{_sanitize_context_name(model.name)}"
+            models.setdefault(iri, (model.created_by or "").startswith("system@") or (
+                (model.original_filename or "").endswith("_import.ttl")
+            ))
+        return {"system": self._system_source_names_of(rows), "models": models}
+
+    def _is_third_party_collection(
+        self, collection: Dict[str, Any], origins: Optional[Dict[str, Any]] = None
+    ) -> bool:
+        """An imported industry or standard vocabulary, as opposed to a model a
+        person authored, uploaded or generated.
+
+        Third party: the bundled taxonomies, models of the industry library
+        (``<id>_import.ttl`` or created by a ``system@`` user) and any other
+        source registered as imported (a graph context with no custom
+        collection and no uploaded model behind it). A custom
+        collection (the ontology generator saves into one), and a model a user
+        uploaded, are not. ``origins``: the result of ``_lint_origins`` when the
+        caller checks several collections.
+        """
+        # A custom collection is the user's, whatever its label or key says.
+        if collection.get("source_type") == "custom":
+            return False
+        if origins is None:
+            origins = self._lint_origins()
+        if collection.get("source_key") in origins["system"]:
+            return True
+        return origins["models"].get(collection["iri"], True)
+
+    def _lint_names(self, graph: Graph, iris: List[str]) -> Dict[str, str]:
+        names: Dict[str, str] = {}
+        for iri in iris:
+            label = next(
+                (str(o) for o in graph.objects(URIRef(iri), RDFS.label) if str(o).strip()), None
+            ) or next(
+                (str(o) for o in graph.objects(URIRef(iri), SKOS.prefLabel) if str(o).strip()),
+                None,
+            )
+            names[iri] = label or re.split(r"[#/:]", iri.rstrip("/#"))[-1] or iri
+        return names
+
+    @staticmethod
+    def _read_stable(read, attempts: int = 5):
+        """Run a read of the shared graph; try again when another thread edited
+        it while this one iterated (rdflib raises RuntimeError then)."""
+        for attempt in range(attempts):
+            try:
+                return read()
+            except RuntimeError:
+                if attempt == attempts - 1:
+                    raise
+
+    def lint_known_iris(self) -> Set[str]:
+        """The IRIs every loaded model declares (a domain or range may point to
+        them). One scan of the store: compute it once per run, not per collection."""
+        from src.controller import ontology_lint
+
+        return self._read_stable(lambda: ontology_lint.declared_iris(self._graph))
+
+    def _lint_snapshot(self, collection_iri: str) -> Graph:
+        """A private copy of one collection's triples. The lint runs in a worker
+        thread while requests may edit the shared graph."""
+        context = self._graph.get_context(URIRef(collection_iri))
+
+        def copy() -> Graph:
+            snapshot = Graph()
+            for triple in list(context):
+                snapshot.add(triple)
+            return snapshot
+
+        return self._read_stable(copy)
+
+    def lint_prepare(
+        self,
+        collection_iri: str,
+        include_third_party: bool = False,
+        include_dismissed: bool = False,
+        rules: Optional[List[str]] = None,
+        collection: Optional[Dict[str, Any]] = None,
+        origins: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Every database read of a lint run, as plain data; None when the
+        collection does not exist.
+
+        ``collection`` and ``origins``: the collection's entry of
+        ``get_collections`` and ``_lint_origins``, when the caller
+        lints several collections (each is one read of everything).
+        """
+        from src.models.ontology_lint import LintResult
+        from src.repositories.ontology_lint_repository import ontology_lint_repo
+
+        if collection is None:
+            collection = self.get_collection(collection_iri)
+        if not collection:
+            return None
+        third_party = self._is_third_party_collection(collection, origins)
+        result = LintResult(
+            collection_iri=collection_iri,
+            collection_label=collection.get("label"),
+            third_party=third_party,
+            excluded=third_party and not include_third_party,
+        )
+        decisions: Dict[Any, Any] = {}
+        if not result.excluded:
+            # Plain tuples: an ORM row must not be read from another thread.
+            decisions = {
+                key: (row.status, row.note, row.decided_by, row.decided_at)
+                for key, row in ontology_lint_repo.decisions_for_model(
+                    self._db, collection_iri
+                ).items()
+            }
+        return {
+            "result": result,
+            "decisions": decisions,
+            "include_dismissed": include_dismissed,
+            "rules": rules,
+        }
+
+    def lint_run(
+        self, plan: Dict[str, Any], known_iris: Optional[Set[str]] = None
+    ) -> Dict[str, Any]:
+        """The CPU-bound part of a lint run, on the in-memory graph only.
+
+        Touches no database session, so it can run in a worker thread
+        (``run_in_threadpool``), where it must run: a big model takes seconds.
+        ``known_iris``: the result of ``lint_known_iris`` when the caller lints
+        several collections.
+        """
+        from src.controller import ontology_lint
+        from src.models.ontology_lint import LintFindingApi, LintSummary
+
+        result = plan["result"].model_copy(deep=True)
+        if result.excluded:
+            return result.model_dump(mode="json")
+        decisions, include_dismissed = plan["decisions"], plan["include_dismissed"]
+
+        if result.third_party:
+            size = len(self._graph.get_context(URIRef(result.collection_iri)))
+            if size > ontology_lint.THIRD_PARTY_MAX_TRIPLES:
+                result.excluded = result.too_large = True
+                result.triples = size
+                result.max_triples = ontology_lint.THIRD_PARTY_MAX_TRIPLES
+                return result.model_dump(mode="json")
+
+        graph = self._lint_snapshot(result.collection_iri)
+        known = known_iris if known_iris is not None else self.lint_known_iris()
+        findings = ontology_lint.run_lint(graph, known_iris=known, rules=plan["rules"])
+        names = self._lint_names(graph, sorted({f.iri for f in findings}))
+
+        summary = LintSummary()
+        for finding in findings:
+            status, note, decided_by, decided_at = decisions.get(
+                (finding.rule_id, finding.iri), ("open", None, None, None)
+            )
+            if status == "dismissed":
+                summary.dismissed += 1
+                if not include_dismissed:
+                    continue
+            elif status == "accepted":
+                summary.accepted += 1
+            else:
+                summary.open += 1
+                by_sev, by_rule = summary.by_severity, summary.by_rule
+                by_sev[finding.severity] = by_sev.get(finding.severity, 0) + 1
+                by_rule[finding.rule_id] = by_rule.get(finding.rule_id, 0) + 1
+            result.findings.append(LintFindingApi(
+                rule_id=finding.rule_id,
+                severity=finding.severity,
+                iri=finding.iri,
+                name=names.get(finding.iri, finding.iri),
+                message_code=finding.message_code,
+                message=finding.message,
+                params=finding.params,
+                fix_code=finding.fix_code,
+                state=status,
+                note=note,
+                decided_by=decided_by,
+                decided_at=decided_at,
+            ))
+        result.summary = summary
+        return result.model_dump(mode="json")
+
+    def lint_collection(
+        self,
+        collection_iri: str,
+        include_third_party: bool = False,
+        include_dismissed: bool = False,
+        rules: Optional[List[str]] = None,
+        known_iris: Optional[Set[str]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Lint one collection / semantic model; None when it does not exist.
+
+        An imported industry or standard vocabulary is skipped (``excluded``)
+        unless ``include_third_party``. Dismissed findings are left out unless
+        ``include_dismissed``; accepted ones stay listed with their state.
+        Blocking (database reads, then seconds of CPU on a big model): a request
+        handler runs it with ``run_in_threadpool``.
+        """
+        plan = self.lint_prepare(collection_iri, include_third_party, include_dismissed, rules)
+        return None if plan is None else self.lint_run(plan, known_iris)
+
+    def lint_collections(
+        self,
+        include_third_party: bool = False,
+        include_dismissed: bool = False,
+        rules: Optional[List[str]] = None,
+    ) -> List[tuple]:
+        """Lint every switched-on collection: ``[(iri, result), ...]``.
+
+        The collections, the uploaded models and the IRIs every model declares
+        are each read once for the whole run, not once per collection.
+        Blocking, like ``lint_collection``.
+        """
+        collections = self.get_collections(include_switched_off=False)
+        origins = self._lint_origins()
+        known = self.lint_known_iris()
+        results = []
+        for collection in collections:
+            plan = self.lint_prepare(
+                collection["iri"], include_third_party, include_dismissed, rules,
+                collection=collection, origins=origins,
+            )
+            result = None if plan is None else self.lint_run(plan, known)
+            results.append((collection["iri"], result))
+        return results
+
+    def collection_iri_of_model(self, model_id: str) -> Optional[str]:
+        """The collection (context) IRI of an uploaded semantic model, None if unknown."""
+        model = semantic_models_repo.get(self._db, id=model_id)
+        if not model:
+            return None
+        return f"urn:semantic-model:{_sanitize_context_name(model.name)}"
+
+    def _is_lint_finding(self, collection_iri: str, rule_id: str, iri: str) -> bool:
+        """Whether ``rule_id`` reports ``iri`` in the collection right now."""
+        from src.controller import ontology_lint
+
+        if rule_id in ontology_lint.TERM_LOCAL_RULES:
+            # One term's own triples: no copy of the collection, no run of the rule
+            # over all of it (a click on a model of thousands of classes stays cheap).
+            context = self._graph.get_context(URIRef(collection_iri))
+            known = (
+                self.lint_known_iris()
+                if rule_id in ("property_unknown_domain", "property_unknown_range")
+                else None
+            )
+            return self._read_stable(
+                lambda: ontology_lint.finding_exists(context, rule_id, iri, known)
+            )
+        graph = self._lint_snapshot(collection_iri)
+        return ontology_lint.finding_exists(
+            graph, rule_id, iri, known_iris=self.lint_known_iris()
+        )
+
+    def set_lint_decision(
+        self,
+        collection_iri: str,
+        rule_id: str,
+        iri: str,
+        action: str,
+        note: Optional[str],
+        decided_by: Optional[str],
+    ) -> Dict[str, Any]:
+        """Accept, dismiss or reopen a finding; the decision survives re-runs and restarts.
+
+        Accept and dismiss need the finding to exist: ``iri`` must be a current
+        finding of ``rule_id`` in the collection (checked on that term for a rule that
+        reads only one term, else by running the rule over the collection).
+        Reopen only removes a decision, so it takes any IRI.
+
+        Raises ValueError("unknown_collection" | "unknown_rule" | "unknown_action"
+        | "unknown_finding"). Blocking: a request handler runs it with
+        ``run_in_threadpool``.
+        """
+        from src.controller.ontology_lint import RULES
+        from src.repositories.ontology_lint_repository import (
+            DECISION_ACCEPTED, DECISION_DISMISSED, ontology_lint_repo,
+        )
+
+        if not self.get_collection(collection_iri):
+            raise ValueError("unknown_collection")
+        if rule_id not in RULES:
+            raise ValueError("unknown_rule")
+        if action not in ("accept", "dismiss", "reopen"):
+            raise ValueError("unknown_action")
+        if action != "reopen" and not self._is_lint_finding(collection_iri, rule_id, iri):
+            raise ValueError("unknown_finding")
+        try:
+            if action == "reopen":
+                ontology_lint_repo.reopen(
+                    self._db, model_iri=collection_iri, rule_id=rule_id, iri=iri
+                )
+                row = None
+            else:
+                row = ontology_lint_repo.set_decision(
+                    self._db, model_iri=collection_iri, rule_id=rule_id, iri=iri,
+                    status=DECISION_ACCEPTED if action == "accept" else DECISION_DISMISSED,
+                    note=(note or "").strip() or None, decided_by=decided_by,
+                )
+            self._db.commit()
+        except Exception:
+            self._db.rollback()
+            raise
+        return {
+            "collection_iri": collection_iri,
+            "rule_id": rule_id,
+            "iri": iri,
+            "state": row.status if row else "open",
+            "note": row.note if row else None,
+            "decided_by": row.decided_by if row else None,
+            "decided_at": row.decided_at if row else None,
+        }
+
     def create_collection(
         self,
         label: str,
@@ -4365,6 +4707,9 @@ class SemanticModelsManager(SearchableAsset):
         except Exception:
             pass
         
+        from src.repositories.ontology_lint_repository import ontology_lint_repo
+        ontology_lint_repo.delete_for_model(self._db, collection_iri)
+
         self._db.commit()
         self._invalidate_cache()
         

@@ -200,7 +200,7 @@ export interface ConceptHierarchy {
 export interface ConceptSearchResult {
   concept: OntologyConcept;
   relevance_score: number;
-  match_type: 'label' | 'comment' | 'iri';
+  match_type: 'label' | 'synonym' | 'comment' | 'iri';
 }
 
 export interface TaxonomyStats {

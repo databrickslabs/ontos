@@ -4,7 +4,7 @@ Semantic Models tools for LLM.
 Tools for searching glossary terms and managing semantic links.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from src.common.features import FeatureAccessLevel
 from src.tools import read_access
 from src.tools import visibility as vis
@@ -15,13 +15,64 @@ from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 logger = get_logger(__name__)
 
 
+GLOSSARY_DEFAULT_LIMIT = 15
+GLOSSARY_MAX_LIMIT = 50
+# Keys of a hit, in the order they are returned; ``fields`` picks among them.
+GLOSSARY_HIT_FIELDS = (
+    "iri", "name", "definition", "taxonomy", "relevance_score", "match_type",
+    "synonyms", "status", "collection", "matched_on",
+)
+UNKNOWN_FIELDS_CODE = "unknown_fields"
+TERM_NOT_FOUND_CODE = "glossary_term_not_found"
+
+
+GLOSSARY_TERM_REF_LIMIT = 50
+# Search window growth while unreadable graph nodes eat into the page.
+GLOSSARY_MAX_WINDOW = 2000
+
+
+def _as_list(fields: Any) -> Optional[List[str]]:
+    """``fields`` as a list: a bare string is a one-item list, not its characters."""
+    if isinstance(fields, str):
+        return [fields]
+    return fields
+
+
+def _status_value(status: Any) -> Optional[str]:
+    return getattr(status, "value", status) if status else None
+
+
+def _matched_on(concept: Any, query: str) -> list:
+    """Which parts of the term the query hit: label, synonym, definition or iri."""
+    q = (query or "").lower()
+    if not q:
+        return []
+    hits = []
+    if (getattr(concept, "label", None) or "").lower().find(q) >= 0:
+        hits.append("label")
+    if any(q in str(s).lower() for s in (getattr(concept, "synonyms", None) or [])):
+        hits.append("synonym")
+    if q in (getattr(concept, "comment", None) or "").lower():
+        hits.append("definition")
+    if q in str(concept.iri).lower():
+        hits.append("iri")
+    return hits
+
+
 class SearchGlossaryTermsTool(BaseTool):
     """Search the knowledge graph for business concepts, terms, and definitions."""
     
     name = "search_glossary_terms"
     alternative_scopes = ("search:read",)  # #1871
     category = "semantic"
-    description = "Search the knowledge graph for business concepts, terms, and definitions from ontologies and taxonomies."
+    description = (
+        "Search the knowledge graph for business concepts, terms, and definitions from "
+        "ontologies and taxonomies. The query also matches synonyms (alternative labels), "
+        "so an acronym finds the term it abbreviates. Each hit returns its synonyms, "
+        "status, collection and what matched; use 'domain' to narrow to one collection, "
+        "'limit' to bound the list, or fields=['name','synonyms'] for the compact shape. "
+        "Call get_glossary_term with a hit's IRI to read the full term."
+    )
     parameters = {
         "term": {
             "type": "string",
@@ -29,8 +80,20 @@ class SearchGlossaryTermsTool(BaseTool):
         },
         "domain": {
             "type": "string",
-            "description": "Optional taxonomy/domain filter"
-        }
+            "description": "Optional collection (taxonomy/glossary) name to search in; "
+                           "matches the 'collection' of a hit."
+        },
+        "limit": {
+            "type": "integer",
+            "description": f"Max terms to return (default: {GLOSSARY_DEFAULT_LIMIT}, "
+                           f"max: {GLOSSARY_MAX_LIMIT})."
+        },
+        "fields": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Optional allowlist of hit keys to keep (e.g. ['name','synonyms']). "
+                           "'iri' is always included.",
+        },
     }
     required_params = ["term"]
     required_scope = "semantic:read"
@@ -40,10 +103,16 @@ class SearchGlossaryTermsTool(BaseTool):
         self,
         ctx: ToolContext,
         term: str,
-        domain: Optional[str] = None
+        domain: Optional[str] = None,
+        limit: int = GLOSSARY_DEFAULT_LIMIT,
+        fields: Optional[List[str]] = None,
     ) -> ToolResult:
         """Search for business terms/concepts in the knowledge graph."""
-        logger.info(f"[search_glossary_terms] Starting - term='{term}', domain={domain}")
+        fields = _as_list(fields)
+        logger.info(
+            "[search_glossary_terms] Starting - term=%r, domain=%r, limit=%r, fields=%r",
+            term, domain, limit, fields,
+        )
         
         if not ctx.semantic_models_manager:
             logger.warning(f"[search_glossary_terms] FAILED: semantic_models_manager is None")
@@ -52,37 +121,73 @@ class SearchGlossaryTermsTool(BaseTool):
                 error="Knowledge graph not available",
                 data={"terms": []}
             )
+
+        if fields:
+            unknown = sorted(f for f in fields if f not in GLOSSARY_HIT_FIELDS)
+            if unknown:
+                return ToolResult(
+                    success=False,
+                    error=f"unknown fields: {unknown}. known: {sorted(GLOSSARY_HIT_FIELDS)}",
+                    error_code=UNKNOWN_FIELDS_CODE,
+                    data={"terms": [], "unknown_fields": unknown,
+                          "known_fields": list(GLOSSARY_HIT_FIELDS)},
+                )
+        try:
+            limit = max(1, min(int(limit), GLOSSARY_MAX_LIMIT))
+        except (TypeError, ValueError):
+            limit = GLOSSARY_DEFAULT_LIMIT
         
         try:
             # Search concepts in the semantic models / knowledge graph
             # Results are ConceptSearchResult with nested 'concept' (OntologyConcept)
-            results = ctx.semantic_models_manager.search_ontology_concepts(term, limit=20)
             # The graph also holds product and contract nodes (labelled with
-            # their names): leave out the ones the caller can't read.
-            dropped = [r.concept.iri for r in results
-                       if read_access.iri_is_unreadable(ctx, r.concept.iri)]
-            results = [r for r in results
-                       if not read_access.iri_is_unreadable(ctx, r.concept.iri)]
-            
+            # their names): leave out the ones the caller can't read. Widen the
+            # window until `limit` readable hits are in, or the matches run out.
+            window = limit * 2
+            scope = {"taxonomy_name": domain} if domain else {}
+            while True:
+                results = ctx.semantic_models_manager.search_ontology_concepts(
+                    term, limit=window, **scope
+                )
+                found = len(results)
+                dropped = [r.concept.iri for r in results
+                           if read_access.iri_is_unreadable(ctx, r.concept.iri)]
+                if dropped:
+                    results = [r for r in results
+                               if not read_access.iri_is_unreadable(ctx, r.concept.iri)]
+                if len(results) >= limit or found < window or window >= GLOSSARY_MAX_WINDOW:
+                    break
+                window = min(window * 4, GLOSSARY_MAX_WINDOW)
+
             terms = []
-            for result in results:
+            for result in results[:limit]:
                 # result.concept is OntologyConcept with: iri, label, comment, source_context, etc.
                 concept = result.concept
-                terms.append({
+                hit = {
                     "iri": concept.iri,
                     "name": concept.label or concept.iri.split('#')[-1].split('/')[-1],
                     "definition": concept.comment,
                     "taxonomy": concept.source_context,
                     "relevance_score": result.relevance_score,
-                    "match_type": result.match_type
-                })
+                    "match_type": result.match_type,
+                    "synonyms": list(getattr(concept, "synonyms", None) or []),
+                    "status": _status_value(getattr(concept, "status", None)),
+                    "collection": concept.source_context,
+                    "matched_on": _matched_on(concept, term),
+                }
+                if fields:
+                    keep = set(fields) | {"iri"}
+                    hit = {k: v for k, v in hit.items() if k in keep}
+                terms.append(hit)
             
             logger.info(f"[search_glossary_terms] SUCCESS: Found {len(results)} matching terms")
             return read_access.denied(ctx, self.name, ToolResult(
                 success=True,
                 data={
-                    "terms": terms[:15],
+                    "terms": terms,
                     "total_found": len(results),
+                    "returned": len(terms),
+                    "limit": limit,
                     "source": "knowledge_graph"
                 }
             ), dropped)
@@ -93,6 +198,157 @@ class SearchGlossaryTermsTool(BaseTool):
                 **tool_failure("search_glossary_terms", e),
                 data={"terms": []}
             )
+
+
+class GetGlossaryTermTool(BaseTool):
+    """Read one glossary term in full: definition, synonyms, relations, linked entities."""
+
+    name = "get_glossary_term"
+    alternative_scopes = ("search:read",)
+    category = "semantic"
+    description = (
+        "Read one glossary term by IRI (from search_glossary_terms): label, definition, "
+        "synonyms, status, version, broader/narrower/related terms and the assets, "
+        "products and contracts linked to it that you may read. Each relation list holds "
+        f"at most {GLOSSARY_TERM_REF_LIMIT} terms; 'truncated' is true when one was cut. "
+        "Use fields=[...] to keep only some keys. "
+        + vis.VISIBILITY_DESCRIPTION
+    )
+    parameters = {
+        "iri": {
+            "type": "string",
+            "description": "IRI of the term (from search_glossary_terms results)",
+        },
+        "fields": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Optional allowlist of keys to keep (e.g. ['name','synonyms']). "
+                           "'iri' is always included.",
+        },
+        "visibility": vis.VISIBILITY_PARAM,
+    }
+    required_params = ["iri"]
+    required_scope = "semantic:read"
+    required_permission = ("semantic-models", FeatureAccessLevel.READ_ONLY)
+
+    TERM_FIELDS = (
+        "iri", "name", "definition", "synonyms", "status", "version", "collection",
+        "concept_type", "broader", "narrower", "related", "linked_entities", "truncated",
+    )
+
+    async def execute(
+        self,
+        ctx: ToolContext,
+        iri: str,
+        fields: Optional[List[str]] = None,
+        visibility: Optional[str] = None,
+    ) -> ToolResult:
+        """Return one term with its relations and the linked entities the caller may read."""
+        fields = _as_list(fields)
+        logger.info("[get_glossary_term] Starting - iri=%r, fields=%r", iri, fields)
+
+        if not ctx.semantic_models_manager:
+            return ToolResult(success=False, error="Knowledge graph not available")
+        if fields:
+            unknown = sorted(f for f in fields if f not in self.TERM_FIELDS)
+            if unknown:
+                return ToolResult(
+                    success=False,
+                    error=f"unknown fields: {unknown}. known: {sorted(self.TERM_FIELDS)}",
+                    error_code=UNKNOWN_FIELDS_CODE,
+                    data={"unknown_fields": unknown, "known_fields": list(self.TERM_FIELDS)},
+                )
+        applied = vis.applied_visibility(ctx, visibility)
+        if applied is None:
+            return vis.invalid_visibility(visibility)
+
+        try:
+            manager = ctx.semantic_models_manager
+            # A product or contract node the caller can't read is answered like
+            # a missing term.
+            def _hidden(node_iri: str) -> bool:
+                """Unreadable, or a product/contract node outside the visibility."""
+                if read_access.iri_is_unreadable(ctx, node_iri):
+                    return True
+                entity = read_access.graph_entity(node_iri)
+                return entity is not None and vis.entity_is_hidden(
+                    ctx, *entity, visibility=applied)
+
+            unreadable = _hidden(iri)
+            concept = None if unreadable else manager.get_concept_details(iri)
+            if concept is None:
+                return read_access.denied(ctx, self.name, ToolResult(
+                    success=False,
+                    error="Glossary term not found",
+                    error_code=TERM_NOT_FOUND_CODE,
+                    data={"iri": iri},
+                ), [iri] if unreadable else [])
+
+            truncated = False
+
+            def _refs(iris) -> list:
+                """Name and IRI of each visible related term, at most the cap."""
+                nonlocal truncated
+                visible = [i for i in (iris or []) if not _hidden(i)]
+                if len(visible) > GLOSSARY_TERM_REF_LIMIT:
+                    truncated = True
+                    visible = visible[:GLOSSARY_TERM_REF_LIMIT]
+                refs = []
+                for target_iri in visible:
+                    other = manager.get_concept_details(target_iri)
+                    refs.append({
+                        "iri": target_iri,
+                        "name": (other.label if other else None)
+                        or target_iri.split('#')[-1].split('/')[-1],
+                    })
+                return refs
+
+            from src.controller.semantic_links_manager import SemanticLinksManager
+
+            links = SemanticLinksManager(
+                db=ctx.db, semantic_models_manager=manager
+            ).list_for_iri(iri=iri)
+            dropped = [link.entity_id for link in links
+                       if read_access.link_is_unreadable(ctx, link.entity_type, link.entity_id)]
+            entities = [
+                {
+                    "entity_type": link.entity_type,
+                    "entity_id": link.entity_id,
+                    "label": link.label,
+                    "is_inferred": link.id.startswith("inferred:") if link.id else False,
+                }
+                for link in links
+                if link.entity_id not in dropped
+                and not vis.entity_is_hidden(ctx, link.entity_type, link.entity_id,
+                                             visibility=applied)
+            ]
+            vis.annotate(ctx, entities, type_key="entity_type", id_key="entity_id")
+
+            term = {
+                "iri": concept.iri,
+                "name": concept.label or concept.iri.split('#')[-1].split('/')[-1],
+                "definition": concept.comment,
+                "synonyms": list(concept.synonyms or []),
+                "status": _status_value(concept.status),
+                "version": concept.version,
+                "collection": concept.source_context,
+                "concept_type": concept.concept_type,
+                "broader": _refs(concept.parent_concepts),
+                "narrower": _refs(concept.child_concepts),
+                "related": _refs(concept.related_concepts),
+                "linked_entities": entities,
+                "truncated": truncated,
+            }
+            if fields:
+                keep = set(fields) | {"iri"}
+                term = {k: v for k, v in term.items() if k in keep}
+            return read_access.denied(ctx, self.name, ToolResult(
+                success=True,
+                data={"term": term, "visibility": applied},
+            ), dropped)
+
+        except Exception as e:
+            return ToolResult(success=False, **tool_failure("get_glossary_term", e))
 
 
 class AddSemanticLinkTool(BaseTool):
@@ -421,15 +677,15 @@ class FindEntitiesByConceptTool(BaseTool):
             if applied is None:
                 return vis.invalid_visibility(visibility, entities=[])
             links = manager.list_for_iri(iri=concept_iri)
-            # Products and contracts (and their schemas and properties) the
+            # Products and contracts (and their schemas and properties) and assets the
             # caller can't read, or outside the visibility, are left out.
             dropped = [link.entity_id for link in links
-                       if read_access.entity_is_unreadable(ctx, link.entity_type, link.entity_id)]
-            
+                       if read_access.link_is_unreadable(ctx, link.entity_type, link.entity_id)]
+
             entities = []
             for link in links:
-                if vis.entity_is_hidden(ctx, link.entity_type, link.entity_id,
-                                        visibility=applied):
+                if link.entity_id in dropped or vis.entity_is_hidden(
+                        ctx, link.entity_type, link.entity_id, visibility=applied):
                     continue
                 entities.append({
                     "entity_type": link.entity_type,

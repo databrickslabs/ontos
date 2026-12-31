@@ -1,4 +1,4 @@
-"""Tests for src/scripts/integration_shards.py (CI integration test shards)."""
+"""Tests for src/scripts/integration_shards.py (CI shards of the backend tests)."""
 
 import importlib.util
 import json
@@ -9,6 +9,8 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[4] / "scripts" / "integration_shards.py"
 TESTS_DIR = "backend/src/tests/integration"
+# The unit testpaths of src/pyproject.toml, planned by "Backend Tests"
+UNIT_DIRS = ("backend/src/tests/unit", "backend/tests")
 
 
 def _load_script():
@@ -73,7 +75,7 @@ def _run_plan(capsys, root, tmp_path, durations=None, *extra):
 
 def test_lists_only_test_files_relative_to_src(tree):
     root, files = tree
-    assert shards.list_test_files(root / TESTS_DIR, root) == files
+    assert shards.list_test_files([root / TESTS_DIR], root) == files
     assert f"{TESTS_DIR}/sub/test_d.py" in files
 
 
@@ -84,14 +86,14 @@ def test_lists_files_named_like_pytest_collects_them(tree):
         _write(root, f"{TESTS_DIR}/api_test.py", _tests(2)),
         _write(root, f"{TESTS_DIR}/sub/db_test.py", _tests(1)),
     ]
-    assert shards.list_test_files(root / TESTS_DIR, root) == sorted(files + extra)
+    assert shards.list_test_files([root / TESTS_DIR], root) == sorted(files + extra)
 
 
 def test_planned_files_match_pytest_collection_on_the_real_tree():
     """The plan covers every file pytest would collect from the real directory."""
     src = SCRIPT.parent.parent
     real = src / TESTS_DIR
-    planned = set(shards.list_test_files(real, src))
+    planned = set(shards.list_test_files([real], src))
     collected = {
         p.relative_to(src).as_posix()
         for pattern in ("test_*.py", "*_test.py")
@@ -99,6 +101,91 @@ def test_planned_files_match_pytest_collection_on_the_real_tree():
     }
     assert planned == collected
     assert planned
+
+
+def test_several_tests_dirs_are_planned_together(tree, tmp_path, capsys):
+    """Repeated --tests-dir: one plan over both trees, paths still relative to src/."""
+    root, files = tree
+    legacy = _write(root, "backend/tests/test_legacy.py", _tests(2))
+    argv = _plan(root, tmp_path, None, "--tests-dir", str(root / "backend/tests"),
+                 "--default-shards", "2")
+    assert shards.main(argv) == 0
+    plan = json.loads((tmp_path / "plan.json").read_text())
+    planned = sorted(f for g in plan["groups"] for f in g["files"])
+    assert planned == sorted(files + [legacy])
+    assert len(json.loads(capsys.readouterr().out)["include"]) == 2
+
+
+def test_overlapping_tests_dirs_list_each_file_once(tree):
+    root, files = tree
+    dirs = [root / TESTS_DIR, root / TESTS_DIR / "sub", root / TESTS_DIR]
+    assert shards.list_test_files(dirs, root) == files
+
+
+def test_missing_tests_dir_fails_the_plan(tree, tmp_path, capsys):
+    root, _ = tree
+    argv = _plan(root, tmp_path, None, "--tests-dir", str(root / "backend/nope"))
+    assert shards.main(argv) == 1
+    assert "Tests directory not found" in capsys.readouterr().err
+
+
+def test_collect_ignore_entries_are_left_out(tree):
+    """Files given to pytest explicitly bypass collect_ignore, so the plan skips them."""
+    root, files = tree
+    _write(root, f"{TESTS_DIR}/conftest.py",
+           'collect_ignore = ["test_b.py", "quarantine"]\n'
+           'collect_ignore += ["sub/test_d.py"]\n'
+           'collect_ignore_glob = ["*_slow_test.py"]\n')
+    _write(root, f"{TESTS_DIR}/quarantine/test_q.py", _tests(1))
+    _write(root, f"{TESTS_DIR}/deep/x_slow_test.py", _tests(1))
+    kept = _write(root, f"{TESTS_DIR}/deep/x_test.py", _tests(1))
+    expected = sorted({kept, f"{TESTS_DIR}/test_a.py", f"{TESTS_DIR}/test_c.py"})
+    assert shards.list_test_files([root / TESTS_DIR], root) == expected
+
+
+def test_collect_ignore_applies_only_below_its_conftest(tree):
+    """A parent conftest's entries count; a sibling directory's don't."""
+    root, files = tree
+    _write(root, "backend/src/tests/conftest.py",
+           'collect_ignore = ["integration/test_c.py"]\n')
+    _write(root, "backend/tests/conftest.py", 'collect_ignore = ["test_a.py"]\n')
+    legacy = _write(root, "backend/tests/test_legacy.py", _tests(1))
+    planned = shards.list_test_files([root / TESTS_DIR, root / "backend/tests"], root)
+    assert planned == sorted(
+        [f for f in files if not f.endswith("/test_c.py")] + [legacy]
+    )
+
+
+@pytest.mark.parametrize("body", [
+    "collect_ignore = []\ncollect_ignore.append('test_a.py')\n",
+    "collect_ignore = [n for n in ('test_a.py',)]\n",
+    "import os\ncollect_ignore_glob = [os.sep]\n",
+    "def pytest_ignore_collect(collection_path):\n    return None\n",
+])
+def test_unreadable_collect_ignore_fails_the_plan(tree, tmp_path, capsys, body):
+    root, _ = tree
+    _write(root, f"{TESTS_DIR}/conftest.py", body)
+    assert shards.main(_plan(root, tmp_path)) == 1
+    assert f"{TESTS_DIR}/conftest.py" in capsys.readouterr().err
+    assert not (tmp_path / "plan.json").exists()
+
+
+def test_unit_plan_matches_pytest_collection_on_the_real_tree():
+    """Every unit test file pytest collects, minus the unit conftest's quarantine."""
+    src = SCRIPT.parent.parent
+    dirs = [src / d for d in UNIT_DIRS]
+    planned = set(shards.list_test_files(dirs, src))
+    names, globs = shards.read_collect_ignore(src / UNIT_DIRS[0] / "conftest.py")
+    assert names and not globs
+    quarantined = {f"{UNIT_DIRS[0]}/{name}" for name in names}
+    found = {
+        p.relative_to(src).as_posix()
+        for d in dirs for pattern in ("test_*.py", "*_test.py")
+        for p in d.rglob(pattern)
+    }
+    assert quarantined <= found
+    assert planned == found - quarantined
+    assert f"{UNIT_DIRS[1]}/test_file_security.py" in planned
 
 
 def test_bad_file_name_fails_the_plan(tree, tmp_path, capsys):

@@ -1,0 +1,101 @@
+name: "Set up the hatch dev env"
+description: >
+  Sets up Python with JFrog, installs hatch and restores the hatch `dev` env
+  from the Actions cache, then installs the backend requirements into it. Only
+  pushes to development/main save the env. Run from the repository root after
+  actions/checkout; the env is for `hatch -e dev` in ./src.
+
+inputs:
+  python-version:
+    description: "Python version (e.g., '3.11')"
+    required: false
+    default: '3.11'
+  hatch-version:
+    description: "Exact hatch version to install"
+    required: false
+    default: '1.16.3'
+
+outputs:
+  cache-hit:
+    description: "'true' when the env was restored from an exact key match"
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    # No pip cache: on a hit nothing is downloaded, so restoring setup-python's
+    # pip cache (~1.2 GB, ~25 s per job) only cost time and cache quota.
+    - uses: ./.github/actions/setup-python-jfrog
+      id: python
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: ''
+
+    - name: Install hatch
+      id: hatch
+      shell: bash
+      working-directory: ./src
+      env:
+        HATCH_VERSION: ${{ inputs.hatch-version }}
+        PYTHON_VERSION: ${{ steps.python.outputs.python-version }}
+        INPUTS_HASH: >-
+          ${{ hashFiles('src/requirements.txt', 'src/backend/requirements.txt',
+          'src/pyproject.toml', 'src/hatch.toml', '.github/actions/setup-hatch-env/action.yml') }}
+      run: |
+        set -euo pipefail
+        python -m pip install --upgrade pip
+        pip install "virtualenv<21" "hatch==${HATCH_VERSION}"
+        # The env dir is derived from the project path, which is the same on
+        # every runner (/home/runner/work/ontos/ontos/src), so the cached
+        # paths and the venv's shebangs stay valid after a restore.
+        env_dir=$(hatch env find dev)
+        case "$env_dir" in
+          "$HOME"/*) ;;
+          *) echo "::error::Unexpected hatch env dir: ${env_dir}"; exit 1 ;;
+        esac
+        os_id=$(. /etc/os-release && echo "${ID}-${VERSION_ID}")
+        installed_hatch=$(hatch --version | awk '{print $NF}')
+        if [ -z "$PYTHON_VERSION" ] || [ -z "$INPUTS_HASH" ] || [ -z "$installed_hatch" ]; then
+          echo "::error::Missing part of the hatch env cache key"
+          exit 1
+        fi
+        key="hatch-env-${RUNNER_OS}-${RUNNER_ARCH}-${os_id}-py${PYTHON_VERSION}"
+        key="${key}-hatch${installed_hatch}-${INPUTS_HASH}"
+        {
+          echo "env-dir=${env_dir}"
+          echo "key=${key}"
+        } >> "$GITHUB_OUTPUT"
+
+    # Exact key only, no restore-keys: an env built from other requirements
+    # keeps packages that the current ones dropped (pip only adds and swaps),
+    # and a push would save that mix again. The venv's interpreter is a link into the toolcache,
+    # hence the exact Python version; this file is hashed so that a change to
+    # how the env is built starts a new key.
+    - name: Restore the hatch env
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      with:
+        path: ${{ steps.hatch.outputs.env-dir }}
+        key: ${{ steps.hatch.outputs.key }}
+
+    # Also on a hit: hatch checks the dev dependencies and pip the pinned
+    # requirements, and both reinstall what is missing or at another version
+    # (a few seconds when nothing is). Neither checks file contents; that the
+    # saved env wasn't tampered with rests on who can save it (below).
+    - name: Install dependencies
+      shell: bash
+      working-directory: ./src
+      run: hatch -e dev run pip install --require-hashes -r backend/requirements.txt
+
+    # Saved before any test runs, and only from pushes to development/main,
+    # which run merged code. PR and merge-queue runs only restore: a cache
+    # saved on a PR ref is readable only by later runs of that same ref, and
+    # nothing reads the queue branches' entries.
+    - name: Save the hatch env
+      if: >-
+        steps.restore.outputs.cache-hit != 'true' && github.event_name == 'push' &&
+        (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/main')
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      with:
+        path: ${{ steps.hatch.outputs.env-dir }}
+        key: ${{ steps.restore.outputs.cache-primary-key }}

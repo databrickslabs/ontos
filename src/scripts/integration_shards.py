@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-Integration Test Shards
+Backend Test Shards
 
-Splits the backend integration tests into CI shards balanced by the per-file
-durations measured on previous runs, and folds the durations of a run back in.
-Standard library only: the plan job runs it without installing dependencies.
+Splits a backend pytest suite (the integration tests, or the unit tests of
+"Backend Tests") into CI shards balanced by the per-file durations measured on
+previous runs, and folds the durations of a run back in. Standard library only:
+the plan job runs it without installing dependencies.
 
 Subcommands:
     plan   Pick the shard count N and assign every test file to one shard.
@@ -18,12 +19,15 @@ missing or invalid data falls back to weights by test count.
 Usage:
     python integration_shards.py plan --durations integ-durations.json \\
         --tests-dir src/backend/src/tests/integration
+    python integration_shards.py plan --durations unit-durations.json \\
+        --tests-dir src/backend/src/tests/unit --tests-dir src/backend/tests
     python integration_shards.py merge --plan plan.json --junit-dir junit \\
         --previous integ-durations.json --out integ-durations.json
 """
 
 import argparse
 import ast
+import fnmatch
 import json
 import math
 import re
@@ -67,21 +71,116 @@ def info(message: str) -> None:
 
 # pytest's default python_files (src/pyproject.toml doesn't override it)
 TEST_FILE_PATTERNS = ("test_*.py", "*_test.py")
+COLLECT_IGNORE_NAMES = ("collect_ignore", "collect_ignore_glob")
 
 
-def list_test_files(tests_dir: Path, root: Path) -> list[str]:
-    """Every file pytest collects under tests_dir (recursive), relative to root, sorted.
+def literal_strings(node: ast.expr) -> list[str] | None:
+    """The strings of a list/tuple literal of string constants, else None."""
+    if not isinstance(node, (ast.List, ast.Tuple)):
+        return None
+    values = []
+    for elt in node.elts:
+        if not (isinstance(elt, ast.Constant) and isinstance(elt.value, str)):
+            return None
+        values.append(elt.value)
+    return values
 
-    That is test_*.py and *_test.py, the default python_files of pytest.
+
+def read_collect_ignore(conftest: Path) -> tuple[list[str], list[str]]:
+    """The collect_ignore and collect_ignore_glob entries of a conftest.py.
+
+    The shards pass their files to pytest explicitly, and pytest skips its
+    ignore checks for files given on the command line, so the planner has to
+    leave those files out itself. Without importing the conftest it can only
+    read module-level ``name = [...]`` or ``name += [...]`` of string literals;
+    any other use of the names, or a pytest_ignore_collect hook, fails the plan
+    instead of running a quarantined file.
     """
-    tests_dir = tests_dir.resolve()
+    try:
+        tree = ast.parse(conftest.read_text(encoding="utf-8"), filename=str(conftest))
+    except (OSError, SyntaxError, UnicodeDecodeError, ValueError) as exc:
+        raise PlanError(f"Can't read {conftest}: {exc}") from exc
+    found: dict[str, list[str]] = {name: [] for name in COLLECT_IGNORE_NAMES}
+    read: set[int] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, extend = node.targets[0], False
+        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add):
+            target, extend = node.target, True
+        else:
+            continue
+        if not (isinstance(target, ast.Name) and target.id in found):
+            continue
+        values = literal_strings(node.value)
+        if values is None:
+            break  # reported below as an unreadable use
+        found[target.id] = found[target.id] + values if extend else values
+        read.add(id(target))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in found and id(node) not in read:
+            raise PlanError(f"{conftest}: {node.id} must be a literal list of strings "
+                            f"(the shard planner reads it without importing the file)")
+        if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name == "pytest_ignore_collect"):
+            raise PlanError(f"{conftest}: pytest_ignore_collect can't be applied to "
+                            f"the shards' explicit file arguments")
+    return found["collect_ignore"], found["collect_ignore_glob"]
+
+
+def ignored_by_conftests(files: list[Path], tests_dirs: list[Path],
+                         root: Path) -> set[Path]:
+    """The files that pytest's collect_ignore / collect_ignore_glob would skip.
+
+    Reads every conftest.py under the test directories and in their parents up
+    to root. As in pytest, an entry is relative to its conftest's directory and
+    matches a file or directory below it, which skips everything under that path.
+    """
+    conftests = set()
+    for tests_dir in tests_dirs:
+        conftests.update(p for p in tests_dir.rglob("conftest.py") if p.is_file())
+        for parent in [tests_dir, *tests_dir.parents]:
+            if parent != root and root not in parent.parents:
+                break
+            if (parent / "conftest.py").is_file():
+                conftests.add(parent / "conftest.py")
+    ignored = set()
+    for conftest in sorted(conftests):
+        base = conftest.parent
+        names, globs = read_collect_ignore(conftest)
+        if not names and not globs:
+            continue
+        paths = {(base / name).resolve() for name in names}
+        patterns = [str(base / pattern) for pattern in globs]
+        for path in files:
+            below = [c for c in (path, *path.parents) if base in c.parents]
+            if any(c in paths for c in below) or any(
+                fnmatch.fnmatch(str(c), pattern) for c in below for pattern in patterns
+            ):
+                ignored.add(path)
+    return ignored
+
+
+def list_test_files(tests_dirs: list[Path], root: Path) -> list[str]:
+    """Every file pytest collects under the tests_dirs (recursive), relative to root.
+
+    That is test_*.py and *_test.py, the default python_files of pytest, minus
+    the files a conftest.py excludes with collect_ignore(_glob). Sorted, no
+    duplicates when the directories overlap.
+    """
     root = root.resolve()
-    if not tests_dir.is_dir():
-        raise PlanError(f"Tests directory not found: {tests_dir}")
+    dirs = [d.resolve() for d in tests_dirs]
+    found: set[Path] = set()
+    for tests_dir in dirs:
+        if not tests_dir.is_dir():
+            raise PlanError(f"Tests directory not found: {tests_dir}")
+        found.update(p for pattern in TEST_FILE_PATTERNS for p in tests_dir.rglob(pattern))
+    candidates = sorted(p for p in found if p.is_file())
+    ignored = ignored_by_conftests(candidates, dirs, root)
+    if ignored:
+        info(f"Skipping {len(ignored)} files excluded by collect_ignore")
     files = []
-    found = {p for pattern in TEST_FILE_PATTERNS for p in tests_dir.rglob(pattern)}
-    for path in sorted(found):
-        if not path.is_file():
+    for path in candidates:
+        if path in ignored:
             continue
         rel = path.relative_to(root).as_posix()
         if not SAFE_PATH.match(rel):
@@ -91,7 +190,8 @@ def list_test_files(tests_dir: Path, root: Path) -> list[str]:
         files.append(rel)
     if not files:
         patterns = " or ".join(TEST_FILE_PATTERNS)
-        raise PlanError(f"No {patterns} files under {tests_dir}")
+        where = ", ".join(str(d) for d in dirs)
+        raise PlanError(f"No {patterns} files under {where}")
     return files
 
 
@@ -270,7 +370,7 @@ def matrix_for(plan: dict[str, Any]) -> dict[str, Any]:
 def cmd_plan(args: argparse.Namespace) -> int:
     root = Path(args.root)
     try:
-        files = list_test_files(Path(args.tests_dir), root)
+        files = list_test_files([Path(d) for d in args.tests_dir], root)
     except PlanError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
@@ -408,7 +508,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     plan = sub.add_parser("plan", help="Plan the shards; print the matrix JSON")
     plan.add_argument("--durations", help="Durations JSON from the cache (may be missing)")
-    plan.add_argument("--tests-dir", required=True, help="Integration tests directory")
+    plan.add_argument("--tests-dir", required=True, action="append",
+                      help="Tests directory; repeat it for several (e.g. the unit testpaths)")
     plan.add_argument("--default-shards", type=int, default=4)
     plan.add_argument("--max-shards", type=int, default=6)
     plan.add_argument("--target-seconds", type=float, default=300.0,

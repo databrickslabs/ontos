@@ -919,6 +919,8 @@
     "compliance_values_too_large": "Geïmporteerd zonder de compliancewaarden: het item overschrijdt de limiet van {{maxKeys}} velden of {{maxKb}} KB.",
     "compliance_values_not_stored_one": "Geïmporteerd, maar de compliancewaarde kon niet worden opgeslagen. De serverlogboeken bevatten de details.",
     "compliance_values_not_stored_other": "Geïmporteerd, maar de {{count}} compliancewaarden konden niet worden opgeslagen. De serverlogboeken bevatten de details.",
+    "odps_api_version_unsupported": "Niet geïmporteerd: de ODPS-apiVersion {{apiVersion}} wordt niet ondersteund (gebruik v1.0.0 of v1.1.0).",
+    "odps_fields_not_exported": "Geïmporteerd. Ontos bewaart {{fields}}, maar die horen niet bij ODPS {{apiVersion}}, dus de export laat ze weg. Zet apiVersion in het bestand op {{latestVersion}} om ze te exporteren.",
     "status": {
       "created": "Aangemaakt",
       "skipped": "Overgeslagen",

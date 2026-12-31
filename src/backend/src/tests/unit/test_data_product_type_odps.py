@@ -353,3 +353,26 @@ def test_personal_draft_clone_keeps_the_type(manager, db_session, seeded):
 
     assert _type_key(db_session, draft.id) == "sink"
     assert _product_type_props(draft) == ["sink"]
+
+
+def test_batch_upload_refuses_an_unsupported_api_version_and_goes_on(manager, db_session, seeded):
+    bad = {**_product(name="Future"), "apiVersion": "v9.9.9"}
+    ok = _product(name="Fine")
+    content = json.dumps([bad, ok]).encode()
+
+    created, errors = manager.upload_products_batch(content, "products.json")
+
+    assert [p.name for p in created] == ["Fine"]
+    assert len(errors) == 1
+    assert errors[0]["code"] == "odps_api_version_unsupported"
+    assert errors[0]["params"] == {"apiVersion": "v9.9.9"}
+
+
+def test_batch_upload_stores_and_exports_the_short_v1_as_v100(manager, db_session, seeded):
+    content = json.dumps([{**_product(name="Short"), "apiVersion": "v1"}]).encode()
+
+    created, errors = manager.upload_products_batch(content, "products.json")
+
+    assert errors == []
+    assert created[0].apiVersion == "v1.0.0"
+    assert manager.build_odps_export(created[0].id, db=db_session)["apiVersion"] == "v1.0.0"

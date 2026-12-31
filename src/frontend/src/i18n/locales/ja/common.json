@@ -919,6 +919,8 @@
     "compliance_values_too_large": "コンプライアンス値なしでインポートしました。エントリが上限 ({{maxKeys}} フィールドまたは {{maxKb}} KB) を超えています。",
     "compliance_values_not_stored_one": "インポートしましたが、コンプライアンス値を保存できませんでした。詳細はサーバーログにあります。",
     "compliance_values_not_stored_other": "インポートしましたが、{{count}} 件のコンプライアンス値を保存できませんでした。詳細はサーバーログにあります。",
+    "odps_api_version_unsupported": "インポートしませんでした。ODPS の apiVersion {{apiVersion}} はサポートされていません (v1.0.0 または v1.1.0 を使用してください)。",
+    "odps_fields_not_exported": "インポートしました。Ontos は {{fields}} を保持しますが、これらは ODPS {{apiVersion}} に含まれないため、エクスポートでは省略されます。エクスポートするには、ファイルの apiVersion を {{latestVersion}} に設定してください。",
     "status": {
       "created": "作成済み",
       "skipped": "スキップ",

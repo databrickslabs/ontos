@@ -1128,7 +1128,7 @@ Returns the full data product → dataset → table/view → column hierarchy in
 GET /api/data-products/{product_id}/odps/export
 ```
 
-Exports the product as ODPS v1.0.0 YAML, including datasets discovered through entity relationships.
+Exports the product as ODPS YAML, including datasets discovered through entity relationships. The document has the `apiVersion` the product was stored with (`v1.0.0` or `v1.1.0`) and validates against that version's schema. A `v1.1.0` export carries the per-element `id`, `deprecated`, `synonyms` and `context`, the product `type`, and the `tags`, `customProperties` and `authoritativeDefinitions` of ports, SBOMs, support channels and team members; a `v1.0.0` export leaves out the fields that version doesn't have. An upload with an `apiVersion` other than these two is refused (`odps_api_version_unsupported`).
 
 **Authorization:** `data-products` — `Read-only`
 

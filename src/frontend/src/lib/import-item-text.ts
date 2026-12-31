@@ -42,6 +42,8 @@ const ITEM_CODES = new Set([
   'compliance_values_no_permission',
   'compliance_values_too_large',
   'compliance_values_not_stored',
+  'odps_api_version_unsupported',
+  'odps_fields_not_exported',
 ]);
 
 /**

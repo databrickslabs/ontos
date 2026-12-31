@@ -919,6 +919,8 @@
     "compliance_values_too_large": "Importado sin sus valores de cumplimiento: la entrada supera el límite de {{maxKeys}} campos o {{maxKb}} KB.",
     "compliance_values_not_stored_one": "Importado, pero su valor de cumplimiento no se pudo guardar. Los registros del servidor tienen los detalles.",
     "compliance_values_not_stored_other": "Importado, pero sus {{count}} valores de cumplimiento no se pudieron guardar. Los registros del servidor tienen los detalles.",
+    "odps_api_version_unsupported": "No importado: la apiVersion {{apiVersion}} de ODPS no es compatible (use v1.0.0 o v1.1.0).",
+    "odps_fields_not_exported": "Importado. Ontos conserva {{fields}}, pero no forman parte de ODPS {{apiVersion}}, por lo que la exportación los omite. Establezca apiVersion en {{latestVersion}} en el archivo para exportarlos.",
     "status": {
       "created": "Creado",
       "skipped": "Omitido",

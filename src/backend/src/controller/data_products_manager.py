@@ -82,12 +82,22 @@ def _canonical_uuid(value: str) -> Optional[str]:
         return None
 
 
-def _odps_custom_property(cp: Any) -> Dict[str, Any]:
+# The ODPS spelling of the seeded product types, whose keys are kebab-case
+_ODPS_TYPE_SPELLING = {'source-aligned': 'sourceAligned', 'consumer-aligned': 'consumerAligned'}
+
+
+def _odps_custom_property(cp: Any, nested_ids: bool = False) -> Dict[str, Any]:
     """A stored custom property as an ODPS ``customProperties`` item (the API model
-    reads the value back with its JSON type)."""
+    reads the value back with its JSON type). ``nested_ids``: the version has the
+    ``id`` and ``vendor`` of an item (ODPS v1.1.0)."""
     item: Dict[str, Any] = {"property": cp.property, "value": cp.value}
     if getattr(cp, 'description', None):
         item["description"] = cp.description
+    if nested_ids:
+        if getattr(cp, 'elementId', None):
+            item["id"] = cp.elementId
+        if getattr(cp, 'vendor', None):
+            item["vendor"] = cp.vendor
     return item
 
 
@@ -121,11 +131,70 @@ def _port_asset_properties(port: Any) -> List[Dict[str, Any]]:
     ]
 
 
-def _odps_authoritative_definition(ad: Any) -> Dict[str, Any]:
+def _odps_authoritative_definition(ad: Any, nested_ids: bool = False) -> Dict[str, Any]:
     item = {"url": ad.url, "type": ad.type}
     if getattr(ad, 'description', None):
         item["description"] = ad.description
+    if nested_ids and getattr(ad, 'elementId', None):
+        item["id"] = ad.elementId
     return item
+
+
+def _note_unexported_odps_fields(item: Any, document: Dict[str, Any], api_version: str) -> None:
+    """Note on an imported product's item the ODPS v1.1.0 fields its document holds: Ontos
+    keeps them, the export of its (older) apiVersion leaves them out."""
+    fields = odps_versions.unexported_features({**document, 'apiVersion': api_version})
+    if not fields:
+        return
+    params = {'apiVersion': api_version, 'fields': ', '.join(fields),
+              'latestVersion': odps_versions.LATEST_ODPS_VERSION}
+    message = (
+        f"Kept, but left out of its ODPS {api_version} export (fields of a newer version): "
+        f"{params['fields']}. Set apiVersion to {params['latestVersion']} in the file to "
+        "export them."
+    )
+    if item.code:
+        item.notes = (item.notes or []) + [
+            {'code': 'odps_fields_not_exported', 'params': params, 'message': message}
+        ]
+        item.message = f"{item.message} {message}" if item.message else message
+    else:
+        item.message, item.code, item.params = message, 'odps_fields_not_exported', params
+
+
+def _odps_element_extras(
+    element: Any, version: Optional[str], *,
+    extra_properties: Optional[List[Dict[str, Any]]] = None,
+    only: Optional[Iterable[str]] = None,
+) -> Dict[str, Any]:
+    """The per-element metadata of a port, SBOM, support channel or team member as ODPS
+    fields: ``tags``, ``customProperties`` (``extra_properties`` first), definitions and,
+    where ``version`` has them, ``id``, ``deprecated``, ``synonyms`` and ``context``."""
+    nested = odps_versions.supports('nested_id', version)
+    fields: Dict[str, Any] = {
+        "tags": list(getattr(element, 'tags', None) or []),
+        "customProperties": (extra_properties or []) + [
+            _odps_custom_property(cp, nested)
+            for cp in getattr(element, 'customProperties', None) or []
+        ],
+        "authoritativeDefinitions": [
+            _odps_authoritative_definition(ad, nested)
+            for ad in getattr(element, 'authoritativeDefinitions', None) or []
+        ],
+    }
+    if odps_versions.supports('element_id', version):
+        fields["id"] = getattr(element, 'elementId', None)
+    if odps_versions.supports('deprecated', version):
+        fields["deprecated"] = getattr(element, 'deprecated', None)
+    if odps_versions.supports('synonyms', version):
+        fields["synonyms"] = getattr(element, 'synonyms', None)
+    if odps_versions.supports('context', version):
+        fields["context"] = getattr(element, 'context', None)
+    return fields if only is None else {k: v for k, v in fields.items() if k in only}
+
+
+# What an SBOM, a support channel and a team member carry besides their own fields
+_SBOM_FIELDS = ("id", "tags", "customProperties", "authoritativeDefinitions")
 
 
 def _odps_timestamp(value: Any) -> Optional[str]:
@@ -201,6 +270,7 @@ from src.models.import_results import (
 )
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
+from src.common import odps_extras, odps_versions
 from src.common.lifecycle_status import (
     check_status_unchanged,
 )
@@ -270,19 +340,25 @@ class UnknownDataProductTypeError(CodedValueError):
 # files carry it as this custom property (or a root `productType`, as early
 # ODPS drafts did); it's moved onto the FK on write and added back on read.
 PRODUCT_TYPE_PROPERTY = 'productType'
+ROOT_TYPE_FIELD = 'type'
 
 
 def _pop_product_type(data: dict[str, Any]) -> tuple[bool, Any]:
     """Remove the product type from a create/update payload.
 
     Returns ``(sent, value)``: ``sent`` is True when the payload says anything
-    about the type (a ``productType`` root field, or a ``customProperties``
+    about the type (an ODPS v1.1.0 root ``type``, a ``productType`` root field, or a
+    ``customProperties``
     list or dict, which replaces the stored properties). A ``customProperties``
     without a ``productType`` therefore clears the type. ``value`` is the first
     non-empty value found, or None.
     """
     values = []
     sent = False
+    if ROOT_TYPE_FIELD in data:
+        # ODPS v1.1.0 `type`; wins over the productType of earlier exports
+        sent = True
+        values.append(data.pop(ROOT_TYPE_FIELD))
     if PRODUCT_TYPE_PROPERTY in data:
         sent = True
         values.append(data.pop(PRODUCT_TYPE_PROPERTY))
@@ -2650,12 +2726,22 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             try:
                 # create_product() always generates a UUID; preserve_source_id=True
                 # stores any non-UUID original id as a sourceId custom property
+                payload = odps_extras.import_payload(product_data)
+                if 'apiVersion' in payload:
+                    payload['apiVersion'] = odps_versions.checked_api_version(
+                        payload['apiVersion'])
                 created_product = self.create_product(
-                    product_data, preserve_source_id=True, create_missing_type=True,
+                    payload, preserve_source_id=True, create_missing_type=True,
                 )
                 created_products.append(created_product)
                 logger.info(f"Successfully created product {created_product.id} from batch upload")
 
+            except CodedValueError as e:
+                errors.append({
+                    "id": product_data.get('id', f"index_{idx}"), "index": idx,
+                    "error": str(e), "code": e.code, "params": e.params or None,
+                })
+                logger.info(f"Refused product at index {idx}: {e}")
             except Exception as e:
                 error_id = product_data.get('id', f"index_{idx}")
                 errors.append({
@@ -2916,9 +3002,19 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         self._db, 'data_product', product_data.get('status'),
                         product_data.get('customProperties'),
                     )
+                    # An apiVersion outside the supported ODPS versions is refused (coded)
+                    api_version = odps_versions.checked_api_version(product_data.get('apiVersion'))
+                    schema_errors = odps_versions.validation_errors(product_data, api_version)
+                    if schema_errors:
+                        # Imported anyway, as for contracts: a file with extra fields is common
+                        logger.warning(
+                            "Product file %s does not follow ODPS %s (%d errors), first: %s",
+                            filename, api_version, len(schema_errors), schema_errors[0],
+                        )
+                    document = product_data
                     product_data = {
-                        **product_data, 'status': status_value,
-                        'lifecycle_stage_group_id': group_id,
+                        **odps_extras.import_payload(product_data), 'status': status_value,
+                        'lifecycle_stage_group_id': group_id, 'apiVersion': api_version,
                     }
                     # Delivered once committed, before the import returns
                     deliveries: List[ImportDeliveryResult] = []
@@ -2951,6 +3047,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     )
                     for note in compliance_notes:
                         item.add_note(**note)
+                    _note_unexported_odps_fields(item, document, api_version)
                     result.add(item)
                 except ImportedLifecycleError as e:
                     # The app's own message, naming the lifecycle property
@@ -3211,6 +3308,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 base_name=base_name,
                 change_summary=change_summary,
                 product_type_id=source_product.product_type_id,
+                extra_json=source_product.extra_json,
             )
             db.add(new_product)
             db.flush()
@@ -3234,7 +3332,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     product_id=new_id,
                     purpose=src_desc.purpose,
                     limitations=src_desc.limitations,
-                    usage=src_desc.usage
+                    usage=src_desc.usage,
+                    extra_json=src_desc.extra_json,
                 )
                 db.add(new_desc)
                 
@@ -3256,7 +3355,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         product_id=new_id,
                         type=auth_def.type,
                         url=auth_def.url,
-                        description=auth_def.description
+                        description=auth_def.description,
+                        extra_json=auth_def.extra_json,
                     )
                     db.add(new_auth_def)
             
@@ -3267,7 +3367,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         product_id=new_id,
                         property=prop.property,
                         value=prop.value,
-                        description=prop.description
+                        description=prop.description,
+                        extra_json=prop.extra_json,
                     )
                     db.add(new_prop)
             
@@ -3278,7 +3379,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         product_id=new_id,
                         name=port.name,
                         version=port.version,
-                        contract_id=port.contract_id
+                        contract_id=port.contract_id,
+                        extra_json=port.extra_json,
                     )
                     db.add(new_port)
                     db.flush()
@@ -3318,6 +3420,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         server=port.server,
                         contains_pii=port.contains_pii,
                         auto_approve=port.auto_approve,
+                        extra_json=port.extra_json,
                     )
                     db.add(new_port)
                     db.flush()
@@ -3337,6 +3440,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                                 output_port_id=new_port.id,
                                 type=sbom.type,
                                 url=sbom.url,
+                                extra_json=sbom.extra_json,
                             )
                             db.add(new_sbom)
 
@@ -3369,6 +3473,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         url=port.url,
                         channel=port.channel,
                         description=port.description,
+                        extra_json=port.extra_json,
                     )
                     db.add(new_port)
 
@@ -3387,6 +3492,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         tool=support.tool,
                         scope=support.scope,
                         invitation_url=support.invitation_url,
+                        extra_json=support.extra_json,
                     )
                     db.add(new_channel)
 
@@ -3396,7 +3502,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 new_team = DataProductTeamDb(
                     product_id=new_id,
                     name=src_team.name,
-                    description=src_team.description
+                    description=src_team.description,
+                    extra_json=src_team.extra_json,
                 )
                 db.add(new_team)
                 db.flush()
@@ -3416,6 +3523,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                             date_in=member.date_in,
                             date_out=member.date_out,
                             replaced_by_username=member.replaced_by_username,
+                            extra_json=member.extra_json,
                         )
                         db.add(new_member)
             
@@ -4935,9 +5043,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         export_status, lifecycle_props = lifecycle_service.export_status(
             session, 'data_product', product
         )
+        # The product is exported as the ODPS version it was stored as, so a v1.0.0
+        # product never gets a v1.1.0-only field
+        version = odps_versions.normalize(product.apiVersion)
         odps: Dict[str, Any] = {
             "kind": product.kind or "DataProduct",
-            "apiVersion": product.apiVersion or "v1.0.0",
+            "apiVersion": version,
             "id": product.id,
             "status": export_status,
         }
@@ -4970,14 +5081,31 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 desc["usage"] = product.description.usage
             if product.description.limitations:
                 desc["limitations"] = product.description.limitations
+            desc.update(_odps_non_empty(**_odps_element_extras(
+                product.description, version,
+                only=("customProperties", "authoritativeDefinitions"))))
             if desc:
                 odps["description"] = desc
+
+        for field in ("deprecated", "synonyms", "context"):
+            value = getattr(product, field, None)
+            if value is not None and odps_versions.supports(field, version):
+                odps[field] = value
+        product_type_key = None
+        if odps_versions.supports('root_type', version):
+            # v1.1.0 has the product type as a field of its own, not a custom property
+            product_type_key = next(
+                (cp.value for cp in product.customProperties or []
+                 if cp.property == PRODUCT_TYPE_PROPERTY and cp.value), None)
+            if product_type_key:
+                odps["type"] = _ODPS_TYPE_SPELLING.get(product_type_key, product_type_key)
 
         if product.inputPorts:
             odps["inputPorts"] = [
                 _odps_non_empty(
                     name=p.name, version=p.version, contractId=p.contractId,
-                    customProperties=_port_asset_properties(p) or None,
+                    **_odps_element_extras(
+                        p, version, extra_properties=_port_asset_properties(p)),
                 )
                 for p in product.inputPorts
             ]
@@ -4987,13 +5115,20 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 _odps_non_empty(
                     name=p.name, description=p.description, type=p.type,
                     version=p.version, contractId=p.contractId,
-                    sbom=[_odps_non_empty(type=b.type, url=b.url) for b in p.sbom or []],
+                    sbom=[
+                        _odps_non_empty(
+                            type=b.type, url=b.url,
+                            **(_odps_element_extras(b, version, only=_SBOM_FIELDS)
+                               if odps_versions.supports('sbom_extras', version) else {}),
+                        )
+                        for b in p.sbom or []
+                    ],
                     inputContracts=[
                         {"id": c.id, "version": c.version} for c in p.inputContracts or []
                     ],
                     # ODPS has no port status, server, PII, auto-approve, delivery
                     # method or asset: carried as custom properties.
-                    customProperties=_port_ontos_properties(p) or None,
+                    **_odps_element_extras(p, version, extra_properties=_port_ontos_properties(p)),
                 )
                 for p in product.outputPorts
             ]
@@ -5003,6 +5138,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 _odps_non_empty(
                     name=p.name, content=p.content, type=p.type, url=p.url,
                     channel=p.channel, description=p.description,
+                    **_odps_element_extras(p, version),
                 )
                 for p in product.managementPorts
             ]
@@ -5012,6 +5148,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 _odps_non_empty(
                     channel=s.channel, url=s.url, description=s.description,
                     tool=s.tool, scope=s.scope, invitationUrl=s.invitationUrl,
+                    **_odps_element_extras(s, version, only=_SBOM_FIELDS),
                 )
                 for s in product.support
             ]
@@ -5026,22 +5163,32 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     dateIn=m.dateIn.isoformat() if m.dateIn else None,
                     dateOut=m.dateOut.isoformat() if m.dateOut else None,
                     replacedByUsername=m.replacedByUsername,
+                    **_odps_element_extras(m, version, only=_SBOM_FIELDS),
                 )
                 for m in product.team.members
             ]
         team_members = self._merge_business_owners_into_team(
             team_members, session, 'data_product', product_id
         )
-        if team_members:
+        team_extras = _odps_non_empty(**(
+            _odps_element_extras(
+                product.team, version,
+                only=("tags", "customProperties", "authoritativeDefinitions"))
+            if product.team else {}))
+        if team_members or team_extras:
             team_name = product.team.name if product.team else None
-            odps["team"] = {"members": team_members}
+            odps["team"] = {**({"members": team_members} if team_members else {}), **team_extras}
             if team_name:
                 odps["team"]["name"] = team_name
             if product.team and product.team.description:
                 odps["team"]["description"] = product.team.description
 
         if product.customProperties:
-            rebuilt_props = [_odps_custom_property(cp) for cp in product.customProperties]
+            nested = odps_versions.supports('nested_id', version)
+            rebuilt_props = [
+                _odps_custom_property(cp, nested) for cp in product.customProperties
+                if not (product_type_key and cp.property == PRODUCT_TYPE_PROPERTY)
+            ]
             # Preserve the additionalDomains entry apply_odcs injected above; a plain
             # overwrite here drops additional domains on export/round-trip.
             odps["customProperties"] = domain_export_adapter.merge_custom_properties(
@@ -5065,7 +5212,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
         if product.authoritativeDefinitions:
             odps["authoritativeDefinitions"] = [
-                _odps_authoritative_definition(ad) for ad in product.authoritativeDefinitions
+                _odps_authoritative_definition(ad, odps_versions.supports('nested_id', version))
+                for ad in product.authoritativeDefinitions
             ]
 
         # Extension: include entity relationship-based dataset hierarchy

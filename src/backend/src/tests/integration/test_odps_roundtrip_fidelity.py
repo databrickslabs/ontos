@@ -16,64 +16,11 @@ from fastapi.testclient import TestClient
 _DATA = Path(__file__).parent.parent / "data" / "odps" / "maximal.odps_v1_0_0.yaml"
 _SCHEMA = Path(__file__).parent.parent.parent / "schemas" / "odps-json-schema-v1.0.0.json"
 
-# Fields the product (or one of its parts) does not store at all today: the import drops
-# them, so the export cannot carry them. Each entry is a schema-style field path.
-KNOWN_GAPS = {
-    # Structured description: authoritative definitions and custom properties (no tables)
-    "description.authoritativeDefinitions[].description",
-    "description.authoritativeDefinitions[].type",
-    "description.authoritativeDefinitions[].url",
-    "description.customProperties[].description",
-    "description.customProperties[].property",
-    "description.customProperties[].value",
-    # Input ports: tags, custom properties, authoritative definitions
-    "inputPorts[].authoritativeDefinitions[].description",
-    "inputPorts[].authoritativeDefinitions[].type",
-    "inputPorts[].authoritativeDefinitions[].url",
-    "inputPorts[].customProperties[].description",
-    "inputPorts[].customProperties[].property",
-    "inputPorts[].customProperties[].value",
-    "inputPorts[].tags",
-    # Management ports: tags, custom properties, authoritative definitions
-    "managementPorts[].authoritativeDefinitions[].description",
-    "managementPorts[].authoritativeDefinitions[].type",
-    "managementPorts[].authoritativeDefinitions[].url",
-    "managementPorts[].customProperties[].description",
-    "managementPorts[].customProperties[].property",
-    "managementPorts[].customProperties[].value",
-    "managementPorts[].tags",
-    # Output ports: tags, custom properties, authoritative definitions
-    "outputPorts[].authoritativeDefinitions[].description",
-    "outputPorts[].authoritativeDefinitions[].type",
-    "outputPorts[].authoritativeDefinitions[].url",
-    "outputPorts[].customProperties[].description",
-    "outputPorts[].customProperties[].property",
-    "outputPorts[].customProperties[].value",
-    "outputPorts[].tags",
-    # Support channels: tags, custom properties, authoritative definitions
-    "support[].authoritativeDefinitions[].description",
-    "support[].authoritativeDefinitions[].type",
-    "support[].authoritativeDefinitions[].url",
-    "support[].customProperties[].description",
-    "support[].customProperties[].property",
-    "support[].customProperties[].value",
-    "support[].tags",
-    # Team and team members: tags, custom properties, authoritative definitions
-    "team.authoritativeDefinitions[].description",
-    "team.authoritativeDefinitions[].type",
-    "team.authoritativeDefinitions[].url",
-    "team.customProperties[].description",
-    "team.customProperties[].property",
-    "team.customProperties[].value",
-    "team.members[].authoritativeDefinitions[].description",
-    "team.members[].authoritativeDefinitions[].type",
-    "team.members[].authoritativeDefinitions[].url",
-    "team.members[].customProperties[].description",
-    "team.members[].customProperties[].property",
-    "team.members[].customProperties[].value",
-    "team.members[].tags",
-    "team.tags",
-}
+# Fields the product (or one of its parts) does not store at all: the import drops them, so
+# the export cannot carry them. Each entry is a schema-style field path. None left since
+# the ports, support channels, team, members and description keep their tags, custom
+# properties and authoritative definitions (#1964).
+KNOWN_GAPS: set = set()
 
 # Lists whose items are free-form values, compared whole.
 _OPAQUE = {"value", "tags"}

@@ -214,7 +214,8 @@ attributed to) the user that `current_user.me()` returns for the forwarded
 token. A request with only the `X-Forwarded-Email` header is refused. You then
 register the Ontos `/api/mcp` endpoint as a Unity Catalog HTTP connection and
 add it in Genie One. Full walkthrough:
-[genie-one-mcp-setup.md](genie-one-mcp-setup.md). Because the keyless default
+[genie-one-mcp-setup.md](genie-one-mcp-setup.md); for Genie Code's custom MCP server
+path on the app, see [unity-gateway-mcp-setup.md](unity-gateway-mcp-setup.md). Because the keyless default
 applies to any authenticated app user, scope it read-only.
 
 **"If I create an MCP token, does that token bypass Ontos permissions?"**

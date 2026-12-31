@@ -1,5 +1,5 @@
 """Repositories for the Authority Resolution feature (CRUDBase-backed)."""
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -160,6 +160,33 @@ class AuthorityDnaRunRepository(CRUDBase[AuthorityDnaRunDb, Dict[str, Any], Dict
         return list(db.execute(stmt).scalars().all())
 
 
+def _tree_order(pairs: List[Tuple[str, Optional[str]]]) -> List[str]:
+    """The ids of one case in chain order, from ``(id, parent_id)`` pairs given oldest first.
+
+    Every parent comes before its children; roots and siblings keep the order the pairs were given in
+    (``created_at`` then ``id``). The order is by the tree, not by ``created_at`` alone: a recorded resolve
+    writes its top row and the prerequisite rows under it in one go, so their timestamps can tie.
+    A row whose parent is not in the case is a root. A walk uses an explicit stack, not recursion: a
+    chain of decisions can be longer than the recursion limit.
+    """
+    in_case = {row_id for row_id, _ in pairs}
+    children: Dict[Optional[str], List[str]] = {}
+    for row_id, parent_id in pairs:
+        parent = parent_id if parent_id in in_case else None
+        children.setdefault(parent, []).append(row_id)
+    # Each row has one parent, so it is pushed once, and a parent is popped before its children.
+    ordered: List[str] = []
+    stack: List[str] = list(reversed(children.get(None, [])))
+    while stack:
+        row_id = stack.pop()
+        ordered.append(row_id)
+        stack.extend(reversed(children.get(row_id, [])))
+    # Unreachable only if a parent cycle existed; keep such rows rather than drop them.
+    placed = set(ordered)
+    ordered.extend(row_id for row_id, _ in pairs if row_id not in placed)
+    return ordered
+
+
 class AuthorityDecisionRepository(CRUDBase[AuthorityDecisionDb, Dict[str, Any], Dict[str, Any]]):
     def __init__(self):
         super().__init__(AuthorityDecisionDb)
@@ -172,6 +199,32 @@ class AuthorityDecisionRepository(CRUDBase[AuthorityDecisionDb, Dict[str, Any], 
             stmt = stmt.where(AuthorityDecisionDb.source == source)
         stmt = stmt.order_by(AuthorityDecisionDb.created_at.desc()).limit(limit)
         return list(db.execute(stmt).scalars().all())
+
+    def list_for_case(self, db: Session, *, case_id: str) -> List[AuthorityDecisionDb]:
+        """The decisions of one case, across Authority Relations, as a tree walked top down (see ``_tree_order``)."""
+        rows = list(db.execute(
+            select(AuthorityDecisionDb)
+            .where(AuthorityDecisionDb.case_id == case_id)
+            .order_by(AuthorityDecisionDb.created_at.asc(), AuthorityDecisionDb.id.asc())
+        ).scalars().all())
+        by_id = {row.id: row for row in rows}
+        return [by_id[i] for i in _tree_order([(row.id, row.parent_decision_id) for row in rows])]
+
+    def case_chain_ids(self, db: Session, *, case_id: str) -> List[str]:
+        """The ids of one case in chain order, read from the id and parent columns only (see ``_tree_order``)."""
+        pairs = db.execute(
+            select(AuthorityDecisionDb.id, AuthorityDecisionDb.parent_decision_id)
+            .where(AuthorityDecisionDb.case_id == case_id)
+            .order_by(AuthorityDecisionDb.created_at.asc(), AuthorityDecisionDb.id.asc())
+        ).all()
+        return _tree_order([(row.id, row.parent_decision_id) for row in pairs])
+
+    def list_by_ids(self, db: Session, *, ids: List[str]) -> List[AuthorityDecisionDb]:
+        """The full rows for ``ids``, in the order given; an id with no row is left out."""
+        rows = {row.id: row for row in db.execute(
+            select(AuthorityDecisionDb).where(AuthorityDecisionDb.id.in_(ids))
+        ).scalars().all()}
+        return [rows[i] for i in ids if i in rows]
 
 
 class AuthorityResourceRefRepository(CRUDBase[AuthorityResourceRefDb, Dict[str, Any], Dict[str, Any]]):

@@ -305,7 +305,9 @@
   },
   "metricViewChangeFailed": {
     "title": "メトリックビューの変更を配信できませんでした",
-    "description": "メトリックビュー {{fqn}} の承認済み変更リクエストを配信できませんでした。"
+    "description": "メトリックビュー {{fqn}} の承認済み変更リクエストを配信できませんでした。",
+    "titleApplied": "メトリックビューの変更は適用されましたが、後続のステップが失敗しました",
+    "descriptionApplied": "メトリックビュー {{fqn}} の承認済み変更リクエストは Direct 配信で Unity Catalog に適用されましたが、後続の配信ステップが失敗しました。同じ変更を再度提案しないでください。"
   },
   "complianceRunVisibility": {
     "notShown": "閲覧できないもの {{count}} 件"

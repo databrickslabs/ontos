@@ -305,7 +305,9 @@
   },
   "metricViewChangeFailed": {
     "title": "Modification de la metric view non livrée",
-    "description": "La demande de modification approuvée de la metric view {{fqn}} n’a pas pu être livrée."
+    "description": "La demande de modification approuvée de la metric view {{fqn}} n’a pas pu être livrée.",
+    "titleApplied": "Modification de la metric view appliquée, une étape suivante a échoué",
+    "descriptionApplied": "La demande de modification approuvée de la metric view {{fqn}} a été appliquée dans Unity Catalog par la livraison Direct, mais une étape suivante de la livraison a échoué. Ne proposez pas à nouveau la même modification."
   },
   "complianceRunVisibility": {
     "notShown": "{{count}} que vous ne pouvez pas voir"

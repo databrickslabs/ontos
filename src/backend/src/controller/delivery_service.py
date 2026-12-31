@@ -9,6 +9,7 @@ Updated: 2026-01-24 14:47
 import asyncio
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -636,6 +637,8 @@ class DeliveryService:
                 )
             elif payload.change_type == DeliveryChangeType.POLICY_RELEASE:
                 result = self._apply_release(payload.data, is_dry_run)
+            elif payload.change_type == DeliveryChangeType.METRIC_VIEW_UPDATE:
+                return self._apply_metric_view(payload, is_dry_run)
             else:
                 # Other change types not directly applicable
                 return DeliveryResult(
@@ -669,6 +672,138 @@ class DeliveryService:
                 error=str(e)
             )
     
+    def _apply_metric_view(self, payload: DeliveryPayload, dry_run: bool) -> DeliveryResult:
+        """Run a metric view's ``ALTER VIEW ... AS`` on a SQL warehouse and read it back.
+
+        ``payload.data`` has ``fqn`` and ``ddl``. Runs as the app identity (the
+        grant manager's workspace client), so the app must own the view. On
+        success ``details`` has ``read_back_definition`` (the stored definition
+        read after the statement, None when it couldn't be read); otherwise a
+        coded ``error_code`` with ``error_params``. A dry run logs the statement
+        and runs nothing (``DELIVERY_DIRECT_DRY_RUN``).
+        """
+        fqn = payload.data.get('fqn') or payload.entity_id
+        ddl = payload.data.get('ddl') or ''
+
+        def result(success: bool, **kwargs: Any) -> DeliveryResult:
+            return DeliveryResult(
+                success=success, mode=DeliveryMode.DIRECT, change_type=payload.change_type,
+                entity_type=payload.entity_type, entity_id=payload.entity_id, **kwargs,
+            )
+
+        def failed(code: str, error: str, **params: Any) -> DeliveryResult:
+            return result(False, error=error,
+                          details={'error_code': code, 'error_params': params})
+
+        if dry_run:
+            logger.info("[DRY-RUN] Would run on %s: %s", fqn, ddl)
+            return result(True, message="Dry-run completed", details={'dry_run': True})
+        ws = self._grant_manager.workspace_client if self._grant_manager else None
+        warehouse_id = getattr(self._settings, 'DATABRICKS_WAREHOUSE_ID', None)
+        if ws is None:
+            return failed('metric_view_delivery_direct_unavailable',
+                          'The workspace client is not available.')
+        if not warehouse_id:
+            return failed('metric_view_delivery_no_warehouse',
+                          'No SQL warehouse is configured for Direct delivery.')
+        from databricks.sdk.service.sql import ExecuteStatementRequestOnWaitTimeout
+        definition = payload.data.get('definition')
+        try:
+            # Asynchronous: a stopped warehouse can take minutes to start, longer than a
+            # synchronous wait allows. The statement is polled up to a bound instead.
+            statement = ws.statement_execution.execute_statement(
+                warehouse_id=warehouse_id, statement=ddl, wait_timeout='0s',
+                on_wait_timeout=ExecuteStatementRequestOnWaitTimeout.CONTINUE,
+            )
+            statement = self._wait_for_statement(ws, statement, fqn)
+        except Exception:
+            # The warehouse may have run it before the error (a transport error on the
+            # answer): when the view already has the proposed definition it applied
+            logger.error("Direct delivery of the metric view %s failed", fqn, exc_info=True)
+            if self._has_definition(ws, fqn, definition):
+                return result(True, message="Applied", details={
+                    'dry_run': False, 'read_back_definition': definition})
+            return failed('metric_view_delivery_statement_failed',
+                          'The statement could not be run.')
+        state = self._statement_state(statement)
+        if state != 'SUCCEEDED':
+            # A statement not done within the bound is cancelled, and a cancel can race
+            # with its completion: when the view already has the proposed definition it
+            # applied
+            status = getattr(statement, 'status', None)
+            logger.error("Direct delivery of the metric view %s ended %s: %s", fqn, state,
+                         getattr(getattr(status, 'error', None), 'message', None))
+            if self._has_definition(ws, fqn, definition):
+                return result(True, message="Applied", details={
+                    'dry_run': False, 'read_back_definition': definition})
+            return failed('metric_view_delivery_statement_failed',
+                          'The statement did not succeed.', state=str(state))
+        read_back: Optional[str] = None
+        try:
+            read_back = getattr(ws.tables.get(full_name=fqn), 'view_definition', None)
+        except Exception:
+            logger.warning("Could not read back the metric view %s", fqn, exc_info=True)
+        return result(True, message="Applied",
+                      details={'dry_run': False, 'read_back_definition': read_back})
+
+    #: How long a Direct metric view statement may wait and run (a stopped warehouse
+    #: starts first), and how often it is polled meanwhile.
+    METRIC_VIEW_STATEMENT_TIMEOUT_S: float = 600.0
+    METRIC_VIEW_STATEMENT_POLL_S: float = 5.0
+
+    @staticmethod
+    def _statement_state(statement: Any) -> Optional[str]:
+        state = getattr(getattr(statement, 'status', None), 'state', None)
+        return getattr(state, 'value', state)
+
+    def _wait_for_statement(self, ws: Any, statement: Any, fqn: str) -> Any:
+        """Poll a submitted statement until it ends, cancelling it after the bound.
+
+        A poll that fails is retried until the bound: the statement keeps running
+        on the warehouse either way. Returns the last statement read; past the
+        bound it is still ``PENDING`` or ``RUNNING``, and cancelled.
+        """
+        statement_id = getattr(statement, 'statement_id', None)
+        deadline = time.monotonic() + self.METRIC_VIEW_STATEMENT_TIMEOUT_S
+        while self._statement_state(statement) in ('PENDING', 'RUNNING'):
+            if not statement_id or time.monotonic() >= deadline:
+                logger.error("The statement on the metric view %s did not end in %ss; "
+                             "cancelling it", fqn, self.METRIC_VIEW_STATEMENT_TIMEOUT_S)
+                if statement_id:
+                    try:
+                        ws.statement_execution.cancel_execution(statement_id)
+                    except Exception:
+                        logger.warning("Could not cancel the statement on %s", fqn,
+                                       exc_info=True)
+                return statement
+            time.sleep(self.METRIC_VIEW_STATEMENT_POLL_S)
+            try:
+                statement = ws.statement_execution.get_statement(statement_id)
+            except Exception:
+                logger.warning("Could not poll the statement on the metric view %s", fqn,
+                               exc_info=True)
+        return statement
+
+    @staticmethod
+    def _has_definition(ws: Any, fqn: str, definition: Optional[str]) -> bool:
+        """Whether the stored metric view already is ``definition`` (compared normalized)."""
+        if not definition:
+            return False
+        try:
+            from src.common.metric_view_normalization import (
+                definition_digest, normalize_metric_view,
+            )
+            from src.common.metric_views import parse_metric_view_definition
+            stored = parse_metric_view_definition(ws.tables.get(full_name=fqn).view_definition)
+            wanted = parse_metric_view_definition(definition)
+            return (stored is not None and wanted is not None
+                    and definition_digest(normalize_metric_view(stored))
+                    == definition_digest(normalize_metric_view(wanted)))
+        except Exception:
+            logger.warning("Could not check the metric view %s after its statement", fqn,
+                           exc_info=True)
+            return False
+
     def _apply_release(self, data: Dict[str, Any], dry_run: bool) -> Dict[str, Any]:
         """Apply a policy release item by item: revokes first, then grants.
 

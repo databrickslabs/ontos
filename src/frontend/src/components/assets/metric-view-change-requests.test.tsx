@@ -79,6 +79,42 @@ describe('MetricViewChangeRequests', () => {
         expect(getMock).toHaveBeenCalledWith(BASE_URL);
     });
 
+    it('says when a failed request was already applied by Direct delivery', async () => {
+        getMock.mockResolvedValue({ data: [
+            request({
+                id: 'r3', status: 'failed', delivery_mode: 'direct,indirect',
+                error: {
+                    code: 'metric_view_delivery_git_unavailable', message: 'x',
+                    params: { applied_directly: true },
+                },
+            }),
+            request({
+                id: 'r4', status: 'failed', delivery_mode: 'direct',
+                error: { code: 'metric_view_delivery_statement_failed', message: 'x' },
+            }),
+        ] });
+
+        renderList();
+
+        expect(await screen.findAllByText('Delivery failed')).toHaveLength(2);
+        expect(screen.getAllByTestId('mv-change-applied-directly')).toHaveLength(1);
+        expect(screen.getByText(
+            /Unity Catalog already has this definition: Direct delivery applied it/,
+        )).toBeInTheDocument();
+    });
+
+    it('shows a Direct dry run as a delivery that applied nothing', async () => {
+        getMock.mockResolvedValue({ data: [
+            request({ status: 'delivered', delivery_mode: 'direct_dry_run,manual' }),
+        ] });
+
+        renderList();
+
+        expect(await screen.findByText(
+            /dry run only, nothing applied, notification to the owners/,
+        )).toBeInTheDocument();
+    });
+
     it('shows a delivery error and an applied request in Portuguese', async () => {
         await i18n.changeLanguage('pt');
         getMock.mockResolvedValue({ data: [

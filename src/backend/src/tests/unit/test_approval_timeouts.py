@@ -236,7 +236,8 @@ class TestSchedulerLooksForOverdueApprovals:
         assert len(_reminders(db_session)) == 3
         [claim] = _claims(db_session)
         assert (claim.claimed_by, claim.outcome) == (
-            'a', {'status': 'done', 'reminded': 1, 'reconciled': 0})
+            'a', {'status': 'done', 'reminded': 1, 'reconciled': 0,
+                  'metric_view_deliveries': 0})
 
     def test_without_requests_it_doesnt_look_again(self, db_session):
         first = WorkflowScheduler(_Sessions(db_session), instance_id='a')
@@ -404,4 +405,5 @@ class TestReconcileAccessDecisions:
             ASKED + timedelta(hours=1))
 
         [claim] = _claims(db_session)
-        assert claim.outcome == {'status': 'done', 'reminded': 0, 'reconciled': 1}
+        assert claim.outcome == {'status': 'done', 'reminded': 0, 'reconciled': 1,
+                                 'metric_view_deliveries': 0}

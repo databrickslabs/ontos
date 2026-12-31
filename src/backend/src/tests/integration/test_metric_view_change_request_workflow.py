@@ -14,6 +14,7 @@ from databricks.sdk.service.catalog import TableType
 
 from src.app import app
 from src.common.authorization import get_user_details_from_sdk
+from src.controller import metric_view_change_requests_manager as change_requests
 from src.controller.metric_view_change_requests_manager import (
     MANUAL_TITLE_KEY, MetricViewChangeRequestsManager,
 )
@@ -79,7 +80,16 @@ def user_ws(monkeypatch):
 
 
 @pytest.fixture
-def workflow(db_session, monkeypatch):
+def started(monkeypatch):
+    """The deliveries the approvals hand to the background (not run: the test runs them)."""
+    requests = []
+    monkeypatch.setattr(change_requests, 'start_delivery',
+                        lambda request_id, session_factory=None: requests.append(request_id))
+    return requests
+
+
+@pytest.fixture
+def workflow(db_session, monkeypatch, started):
     """The shipped default workflows, and Manual delivery."""
     manager = WorkflowsManager(db_session)
     manager.load_from_yaml()
@@ -132,7 +142,7 @@ def test_the_default_workflow_is_active_on_the_new_trigger(workflow):
 
 
 def test_the_trigger_asks_the_owners_and_their_approval_delivers(
-    client, db_session, asset, user_ws, workflow, mock_test_user
+    client, db_session, asset, user_ws, workflow, mock_test_user, started
 ):
     request = _submitted(client, asset)
 
@@ -143,8 +153,17 @@ def test_the_trigger_asks_the_owners_and_their_approval_delivers(
     _as(OWNER)
     response = _decide(client, execution_id, True)
 
+    # The approval answers before the delivery: it runs in the background
     assert response.status_code == 200, response.text
+    assert started == [request['id']]
     row = db_session.get(MetricViewChangeRequestDb, uuid.UUID(request['id']))
+    db_session.refresh(row)
+    assert row.status == 'approved'
+    assert all(json.loads(n.action_payload).get('handled')
+               for n in _approvals(db_session, execution_id))
+
+    MetricViewChangeRequestsManager(db_session).deliver_approved(request['id'])
+
     db_session.refresh(row)
     assert row.status == 'delivered' and row.decided_by == OWNER
     assert row.decision_message == 'checked'

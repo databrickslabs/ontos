@@ -305,7 +305,9 @@
   },
   "metricViewChangeFailed": {
     "title": "Änderung der Metric View nicht ausgeliefert",
-    "description": "Die genehmigte Änderungsanfrage für die Metric View {{fqn}} konnte nicht ausgeliefert werden."
+    "description": "Die genehmigte Änderungsanfrage für die Metric View {{fqn}} konnte nicht ausgeliefert werden.",
+    "titleApplied": "Änderung der Metric View angewendet, ein späterer Schritt ist fehlgeschlagen",
+    "descriptionApplied": "Die genehmigte Änderungsanfrage für die Metric View {{fqn}} wurde per Direct-Auslieferung in Unity Catalog angewendet, aber ein späterer Auslieferungsschritt ist fehlgeschlagen. Schlagen Sie dieselbe Änderung nicht erneut vor."
   },
   "complianceRunVisibility": {
     "notShown": "{{count}}, die Sie nicht sehen können"

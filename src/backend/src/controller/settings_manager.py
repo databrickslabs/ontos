@@ -387,6 +387,18 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
                 self._settings.LLM_SYSTEM_PROMPT = all_settings['LLM_SYSTEM_PROMPT']
                 logger.debug("Loaded LLM_SYSTEM_PROMPT from database")
             
+            if (
+                'LLM_CLARIFICATION_ENABLED' in all_settings
+                and all_settings['LLM_CLARIFICATION_ENABLED'] is not None
+            ):
+                self._settings.LLM_CLARIFICATION_ENABLED = (
+                    all_settings['LLM_CLARIFICATION_ENABLED'].lower() == 'true'
+                )
+                logger.debug(
+                    "Loaded LLM_CLARIFICATION_ENABLED from database: %s",
+                    self._settings.LLM_CLARIFICATION_ENABLED,
+                )
+
             if 'LLM_DISCLAIMER_TEXT' in all_settings and all_settings['LLM_DISCLAIMER_TEXT'] is not None:
                 self._settings.LLM_DISCLAIMER_TEXT = all_settings['LLM_DISCLAIMER_TEXT']
                 logger.debug("Loaded LLM_DISCLAIMER_TEXT from database")
@@ -1492,6 +1504,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             'llm_target': resolve_llm_target(self._settings).as_public_dict(),
             'llm_system_prompt': self._settings.LLM_SYSTEM_PROMPT,
             'llm_disclaimer_text': self._settings.LLM_DISCLAIMER_TEXT,
+            'llm_clarification_enabled': self._settings.LLM_CLARIFICATION_ENABLED,
             # Tag display settings
             'tag_display_format': tag_display_format,
             # Background job enablement requests
@@ -1922,6 +1935,10 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         ui = self._validate_ui_settings(settings)
         self._validate_volume_settings(settings)
         auto_commit = self._validate_auto_commit_settings(settings)
+        if 'llm_clarification_enabled' in settings and not isinstance(
+            settings['llm_clarification_enabled'], bool
+        ):
+            raise ValueError("llm_clarification_enabled must be true or false")
         git_values_before = self._git_setting_values()
         # Persist configured cluster ID string; do not scan clusters
         cluster_in_payload = 'job_cluster_id' in settings
@@ -2049,6 +2066,12 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             self._settings.LLM_SYSTEM_PROMPT = value
             logger.info(f"Updated LLM_SYSTEM_PROMPT")
         
+        if 'llm_clarification_enabled' in settings:
+            raw = settings.get('llm_clarification_enabled')
+            app_settings_repo.set(self._db, 'LLM_CLARIFICATION_ENABLED', str(raw).lower())
+            self._settings.LLM_CLARIFICATION_ENABLED = raw
+            logger.info("Updated LLM_CLARIFICATION_ENABLED to: %s", raw)
+
         if 'llm_disclaimer_text' in settings:
             value = settings.get('llm_disclaimer_text') or None
             app_settings_repo.set(self._db, 'LLM_DISCLAIMER_TEXT', value)

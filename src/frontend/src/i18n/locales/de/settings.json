@@ -182,6 +182,10 @@
       "enabled": {
         "label": "KI-Funktionen aktivieren"
       },
+      "clarification": {
+        "label": "Rückfragen in Ask Ontos stellen",
+        "help": "Wenn ein Suchbegriff mehrere Bedeutungen hat, fragt Ask Ontos nach, welche gemeint ist, statt zu raten."
+      },
       "endpoint": {
         "label": "LLM-Model-Service",
         "placeholder": "system.ai.claude-sonnet-4-5",

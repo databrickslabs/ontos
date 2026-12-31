@@ -239,5 +239,13 @@
     "chat_connection_failed": "Tive problemas para me conectar a um serviço necessário. Tente novamente em instantes (id do erro {{errorId}}).",
     "chat_failed": "Ocorreu um erro ao processar sua solicitação. Tente reformular a pergunta ou tente novamente. Os detalhes estão no log do servidor (id do erro {{errorId}}).",
     "chat_empty_answer": "O modelo não retornou uma resposta para esta solicitação. Tente novamente ou reformule sua pergunta (id do erro {{errorId}})."
+  },
+  "clarification": {
+    "ambiguous_term": "O que você quer dizer com \"{{term}}\"?",
+    "context": {
+      "collection": "Coleção",
+      "domain": "Domínio",
+      "type": "Tipo"
+    }
   }
 }

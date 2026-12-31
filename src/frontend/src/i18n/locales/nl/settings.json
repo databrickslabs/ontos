@@ -182,6 +182,10 @@
       "enabled": {
         "label": "AI Functies Inschakelen"
       },
+      "clarification": {
+        "label": "Verduidelijkende vragen stellen in Ask Ontos",
+        "help": "Als een zoekterm meer dan één betekenis heeft, vraagt Ask Ontos welke je bedoelt in plaats van te gokken."
+      },
       "endpoint": {
         "label": "LLM-modelservice",
         "placeholder": "system.ai.claude-sonnet-4-5",

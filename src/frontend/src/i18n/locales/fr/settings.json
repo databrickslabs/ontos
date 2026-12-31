@@ -182,6 +182,10 @@
       "enabled": {
         "label": "Activer les fonctionnalités IA"
       },
+      "clarification": {
+        "label": "Poser des questions de clarification dans Ask Ontos",
+        "help": "Lorsqu'un terme de recherche a plusieurs sens, Ask Ontos demande lequel est visé au lieu de deviner."
+      },
       "endpoint": {
         "label": "Model service du LLM",
         "placeholder": "system.ai.claude-sonnet-4-5",

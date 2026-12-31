@@ -249,6 +249,52 @@ describe('GeneralSettings - write asset descriptions to Unity Catalog', () => {
   });
 });
 
+describe('GeneralSettings - ask clarifying questions in Ask Ontos', () => {
+  const LABEL = 'Ask clarifying questions in Ask Ontos';
+
+  beforeEach(() => {
+    canWrite = true;
+    canAdmin = true;
+    toastMock.mockClear();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is on when the server does not say otherwise', async () => {
+    mockFetch({ ...baseResponse, llm_enabled: true });
+    render(<GeneralSettings />);
+    expect(await screen.findByLabelText(LABEL)).toBeChecked();
+  });
+
+  it('shows the stored value', async () => {
+    mockFetch({ ...baseResponse, llm_enabled: true, llm_clarification_enabled: false });
+    render(<GeneralSettings />);
+    expect(await screen.findByLabelText(LABEL)).not.toBeChecked();
+  });
+
+  it('saves the switch', async () => {
+    mockFetch({ ...baseResponse, llm_enabled: true, llm_clarification_enabled: true });
+    render(<GeneralSettings />);
+    await userEvent.click(await screen.findByLabelText(LABEL));
+    await userEvent.click(screen.getByRole('button', { name: /save settings/i }));
+    await waitFor(() => expect(lastPutBody().llm_clarification_enabled).toBe(false));
+  });
+
+  it('saves true when left on', async () => {
+    mockFetch({ ...baseResponse, llm_enabled: true });
+    render(<GeneralSettings />);
+    await screen.findByLabelText(LABEL);
+    await userEvent.click(screen.getByRole('button', { name: /save settings/i }));
+    await waitFor(() => expect(lastPutBody().llm_clarification_enabled).toBe(true));
+  });
+
+  it('is read-only without write access', async () => {
+    canWrite = false;
+    mockFetch({ ...baseResponse, llm_enabled: true });
+    render(<GeneralSettings />);
+    expect(await screen.findByLabelText(LABEL)).toBeDisabled();
+  });
+});
+
 describe('GeneralSettings - warnings of a saved update', () => {
   beforeEach(() => {
     canWrite = true;

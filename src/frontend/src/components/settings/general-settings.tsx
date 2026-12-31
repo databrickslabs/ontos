@@ -23,6 +23,7 @@ interface AppSettings {
   llmEndpoint: string;
   llmSystemPrompt: string;
   llmDisclaimerText: string;
+  llmClarificationEnabled: boolean;
   allowJobEnablementRequests: boolean;
   ucDescriptionWritebackEnabled: boolean;
   ucDescriptionImportWriteLimit: number;
@@ -71,6 +72,7 @@ export default function GeneralSettings() {
     llmEndpoint: '',
     llmSystemPrompt: '',
     llmDisclaimerText: '',
+    llmClarificationEnabled: true,
     allowJobEnablementRequests: false,
     ucDescriptionWritebackEnabled: false,
     ucDescriptionImportWriteLimit: 100,
@@ -99,6 +101,7 @@ export default function GeneralSettings() {
             llmEndpoint: data.llm_endpoint || '',
             llmSystemPrompt: data.llm_system_prompt || '',
             llmDisclaimerText: data.llm_disclaimer_text || '',
+            llmClarificationEnabled: data.llm_clarification_enabled ?? true,
             allowJobEnablementRequests: data.allow_job_enablement_requests || false,
             ucDescriptionWritebackEnabled: data.uc_description_writeback_enabled || false,
             ucDescriptionImportWriteLimit: data.uc_description_import_write_limit ?? 100,
@@ -154,6 +157,7 @@ export default function GeneralSettings() {
           llm_endpoint: settings.llmEndpoint,
           llm_system_prompt: settings.llmSystemPrompt,
           llm_disclaimer_text: settings.llmDisclaimerText,
+          llm_clarification_enabled: settings.llmClarificationEnabled,
           allow_job_enablement_requests: settings.allowJobEnablementRequests,
           uc_description_writeback_enabled: settings.ucDescriptionWritebackEnabled,
           uc_description_import_write_limit: clampWriteLimit(
@@ -520,6 +524,32 @@ export default function GeneralSettings() {
                 disabled={!hasWriteAccess || isLoading}
               />
               <Label htmlFor="llmEnabled">{t('settings:general.llm.enabled.label', 'Enable AI Features')}</Label>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center space-x-2">
+                <Switch
+                  id="llmClarificationEnabled"
+                  checked={settings.llmClarificationEnabled}
+                  onCheckedChange={(checked) =>
+                    setSettings(prev => ({ ...prev, llmClarificationEnabled: checked }))
+                  }
+                  disabled={!hasWriteAccess || isLoading || !settings.llmEnabled}
+                />
+                <Label htmlFor="llmClarificationEnabled">
+                  {t(
+                    'settings:general.llm.clarification.label',
+                    'Ask clarifying questions in Ask Ontos',
+                  )}
+                </Label>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                {t(
+                  'settings:general.llm.clarification.help',
+                  'When a search term has more than one meaning, Ask Ontos asks which ' +
+                    'one you mean instead of guessing.',
+                )}
+              </p>
             </div>
 
             <div className="space-y-2">

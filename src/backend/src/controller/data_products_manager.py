@@ -4909,6 +4909,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         product_id: str,
         db: Optional[Session] = None,
         compliance_read=None,
+        *,
+        strict: bool = False,
     ) -> Dict[str, Any]:
         """Build a full ODPS v1.0.0-compatible YAML export of a Data Product.
 
@@ -4916,7 +4918,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         read the product's compliance template values; without it they're omitted.
 
         Includes the standard ODPS structure plus entity relationship-based
-        dataset hierarchy as an extension section.
+        dataset hierarchy as an extension section. With ``strict`` a failure to load
+        the dataset hierarchy raises instead of dropping ``datasets`` with a warning:
+        a sealed manifest must never be built from a partial export.
         """
         session = db or self._db
         product = self.get_product(product_id)
@@ -5086,6 +5090,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     datasets_export.append(ds_export)
                 odps["datasets"] = datasets_export
         except Exception as e:
+            if strict:
+                raise
             logger.warning(f"Failed to include dataset hierarchy in ODPS export: {e}")
 
         return odps

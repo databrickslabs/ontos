@@ -304,8 +304,8 @@ class TestProductIsolationOnCommit:
     def test_tagged_products_import_without_a_default_namespace(
         self, committing_session, monkeypatch,
     ):
-        """Creating the missing default tag namespace commits: it is done
-        before any product, so the first product's savepoint still undoes it."""
+        """The missing default tag namespace is created and committed by the
+        import before any product: P A failing doesn't take it with it."""
         from src.controller.tags_manager import TagsManager
         from src.db_models.tags import EntityTagAssociationDb, TagNamespaceDb
 
@@ -328,6 +328,7 @@ class TestProductIsolationOnCommit:
         assert self._names(committing_session) == ["P B"]
         tagged = {a.entity_id for a in committing_session.query(EntityTagAssociationDb)}
         assert tagged == {result.items[1].entity_id}
+        assert committing_session.query(TagNamespaceDb).count() == 1
 
     def test_a_failed_create_log_write_keeps_the_product(self, committing_session, monkeypatch):
         """On Postgres a failed statement aborts the transaction until a rollback:

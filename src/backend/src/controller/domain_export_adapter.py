@@ -303,10 +303,13 @@ class DomainExportAdapter:
         'Create missing domains' toggle). Returns the created domain or None on failure."""
         try:
             from src.models.data_domains import DataDomainCreate
-            # Record real attribution instead of the repo's "system" fallback.
-            created = self.domain_repo.create(
-                db=db, obj_in=DataDomainCreate(name=name, created_by=created_by)
-            )
+            # Record real attribution instead of the repo's "system" fallback. In
+            # a savepoint: a failed flush then undoes only this domain, not the
+            # caller's transaction (the product being imported).
+            with db.begin_nested():
+                created = self.domain_repo.create(
+                    db=db, obj_in=DataDomainCreate(name=name, created_by=created_by)
+                )
             logger.info("DomainExportAdapter: auto-created missing domain %r (id=%s) on import.", name, created.id)
             return created
         except Exception as e:

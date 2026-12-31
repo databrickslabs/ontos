@@ -1511,17 +1511,17 @@ matplotlib==3.10.8 \
     --hash=sha256:f9b587c9c7274c1613a30afabf65a272114cd6cdbe67b3406f818c79d7ab2e2a \
     --hash=sha256:fb061f596dad3a0f52b60dc6a5dec4a0c300dec41e058a7efe09256188d170b7
     # via mlflow
-mlflow==3.18.0 \
-    --hash=sha256:04e912d5b154b417c5930ba47ef3dc2f74738fb3ba93e3d70499955ec8884540 \
-    --hash=sha256:be7d84ba0d0b12392f5b53260cdb3e6d7b7ef4b80c29da90a89b5a1f6db7102f
+mlflow==3.18.1 \
+    --hash=sha256:09b6c15f4f0eee4e293d42bfe4a3cfe7e6aa3ea32ee474b625a5d7653fe50edb \
+    --hash=sha256:3bbd0d2b63cbbc53bd629c5983235814c0507e7108dc71808bccc340505753d5
     # via -r src/backend/requirements.in
-mlflow-skinny==3.18.0 \
-    --hash=sha256:2653292a390d399ee2dd49e81380a89b16265a05747eb5ea0e6c1b7987e398dd \
-    --hash=sha256:93715e152061e0ecabcc9aa70330b296141a806de9da6b2c29cff8703b00608f
+mlflow-skinny==3.18.1 \
+    --hash=sha256:41165c6d2c631931928f36b696a9ce784de499c17c381b0ee1fde9db7fec957a \
+    --hash=sha256:a1ee1382a4e49b032f3df6dda4ac7f858482df7eab845b081bcdb371d50c61bd
     # via mlflow
-mlflow-tracing==3.18.0 \
-    --hash=sha256:1e8300b2718be455de2765ea1db293603636bc3fc38852f0ba25d61761616d27 \
-    --hash=sha256:bd756183ee73ec5964a806e2f8cb87cc13689252a51cf09833b25cf9df110d42
+mlflow-tracing==3.18.1 \
+    --hash=sha256:4a2ddbf0dd5633bde3ccca3d872db4c80b7e1306476d529af1af738fb5ac5ba4 \
+    --hash=sha256:57508ea57bda2bcfdffeb6c4597cd9d1109ecefea6746db6f9210e0fe8a39c5f
     # via mlflow
 multidict==6.7.1 \
     --hash=sha256:026d264228bcd637d4e060844e39cdc60f86c479e463d49075dedc21b18fbbe0 \

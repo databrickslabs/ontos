@@ -18,6 +18,8 @@ Cleanup runs at teardown even on failure.
 import uuid
 import pytest
 
+from helpers.test_data import VALID_PRODUCT_RULE
+
 # Shared state that flows across all 27 tests in this module.
 _STATE: dict = {
     "contract_id": None,
@@ -484,7 +486,7 @@ class TestCUJGoldenPath:
             "id": str(uuid.uuid4()),
             "name": f"{E2E_PREFIX}policy-{_uid()}",
             "description": "CUJ compliance check",
-            "rule": "ALL data_products MUST HAVE status",
+            "rule": VALID_PRODUCT_RULE,
             "severity": "medium",
             "category": "e2e-cuj",
             "is_active": True,

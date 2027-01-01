@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { loadDemoData, clearDemoData } from './helpers/demo-data'
+import { filteredRow } from './helpers/table'
 
 test.beforeAll(async ({ request }) => {
   await loadDemoData(request)
@@ -79,13 +80,15 @@ test.describe.serial('Data Contracts — Create & Delete', () => {
 
   test('new contract appears in the list', async ({ page }) => {
     await page.goto('/data-contracts')
-    await expect(page.getByText(contractName)).toBeVisible()
+    // Filtered by name: the list is paged, so with existing data the new
+    // contract may be on a later page.
+    await expect(await filteredRow(page, contractName)).toBeVisible()
   })
 
   test('deletes the created data contract', async ({ page }) => {
     await page.goto('/data-contracts')
 
-    const row = page.locator('table >> tbody >> tr', { hasText: contractName })
+    const row = await filteredRow(page, contractName)
     const deleteBtn = row.getByTitle(/delete/i)
       .or(row.getByRole('button', { name: /delete/i }))
 

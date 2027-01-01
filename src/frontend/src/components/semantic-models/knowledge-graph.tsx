@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useMemo, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next';
 // @ts-expect-error - react-cytoscapejs doesn't have type declarations
 import CytoscapeComponent from 'react-cytoscapejs';
-import type { Core, ElementDefinition, LayoutOptions } from 'cytoscape';
+import type { Core, LayoutOptions } from 'cytoscape';
 import type { OntologyConcept } from '@/types/ontology';
 import { resolveLabel } from '@/lib/ontology-utils';
 import { Button } from '@/components/ui/button';
@@ -21,10 +21,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { ZoomIn, ZoomOut, Maximize, RotateCcw, Expand, Group, Ungroup, ChevronDown, Tag, Workflow, CircleDot, MoveHorizontal } from 'lucide-react';
+import { ZoomIn, ZoomOut, Maximize, RotateCcw, Expand, Group, Ungroup, ChevronDown, Tag, Workflow, CircleDot, MoveHorizontal, Waypoints, Merge } from 'lucide-react';
+import { buildGraphData } from './knowledge-graph-data';
 import { Slider } from '@/components/ui/slider';
 import { cn } from '@/lib/utils';
-import { useGlossaryPreferencesStore } from '@/stores/glossary-preferences-store';
+import {
+  DEFAULT_GRAPH_OPTIONS,
+  MAX_RELATIONSHIP_ARROWS,
+  MIN_RELATIONSHIP_ARROWS,
+  useGlossaryPreferencesStore,
+} from '@/stores/glossary-preferences-store';
 import {
   Dialog,
   DialogContent,
@@ -32,14 +38,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-
-// Domain colors from app.py
-const DOMAIN_COLORS = [
-  '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7', '#DDA0DD',
-  '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9', '#F8B500', '#00CED1',
-  '#FF7F50', '#9FE2BF', '#DE3163', '#40E0D0', '#CCCCFF', '#FFB347',
-  '#77DD77', '#AEC6CF', '#FDFD96', '#836953', '#C23B22', '#779ECB', '#966FD6',
-];
 
 // Threshold for switching from badges to dropdown
 const ROOT_BADGE_THRESHOLD = 10;
@@ -224,13 +222,11 @@ interface KnowledgeGraphProps {
   onNodeClick: (concept: OntologyConcept) => void;
   showRootBadges?: boolean;
   selectedLanguage?: string;
-}
-
-interface GraphData {
-  elements: ElementDefinition[];
-  rootNodes: OntologyConcept[];
-  rootColors: Map<string, string>;
-  getRootDescendants: (rootIri: string) => Set<string>;
+  /**
+   * Object properties to draw as arrows between classes, even when they are
+   * not in `concepts` (e.g. the Explore "Properties" filter is off).
+   */
+  relationships?: OntologyConcept[];
 }
 
 export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
@@ -240,6 +236,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   onNodeClick,
   showRootBadges = true,
   selectedLanguage = 'en',
+  relationships,
 }) => {
   const { t } = useTranslation(['semantic-models', 'common']);
   const cyRef = useRef<Core | null>(null);
@@ -255,6 +252,8 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   const showDomainBoxes = useGlossaryPreferencesStore((s) => s.graphShowDomainBoxes);
   const showNodeLabels = useGlossaryPreferencesStore((s) => s.graphShowNodeLabels);
   const showEdgeLabels = useGlossaryPreferencesStore((s) => s.graphShowEdgeLabels);
+  const showRelationships = useGlossaryPreferencesStore((s) => s.graphShowRelationships);
+  const maxRelationshipArrows = useGlossaryPreferencesStore((s) => s.graphMaxRelationshipArrows);
   const nodeSize = useGlossaryPreferencesStore((s) => s.graphNodeSize);
   const spacing = useGlossaryPreferencesStore((s) => s.graphSpacing);
   const setGraphOption = useGlossaryPreferencesStore((s) => s.setGraphOption);
@@ -269,6 +268,14 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   );
   const setShowEdgeLabels = useCallback(
     (v: boolean | ((prev: boolean) => boolean)) => setGraphOption('graphShowEdgeLabels', v),
+    [setGraphOption],
+  );
+  const setShowRelationships = useCallback(
+    (v: boolean | ((prev: boolean) => boolean)) => setGraphOption('graphShowRelationships', v),
+    [setGraphOption],
+  );
+  const setMaxRelationshipArrows = useCallback(
+    (v: number) => setGraphOption('graphMaxRelationshipArrows', v),
     [setGraphOption],
   );
   const setNodeSize = useCallback((v: number) => setGraphOption('graphNodeSize', v), [setGraphOption]);
@@ -315,164 +322,71 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     };
   }, []);
 
+  const relationshipsTitle = `${
+    showRelationships
+      ? t('semantic-models:knowledgeGraph.toolbar.hideRelationships')
+      : t('semantic-models:knowledgeGraph.toolbar.showRelationships')
+  }\n${t('semantic-models:knowledgeGraph.toolbar.relationshipsHint')}`;
+
+  // Rendered in both the inline and the fullscreen toolbar
+  const arrowLimitControl = (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 gap-1.5"
+          disabled={!showRelationships}
+          title={t('semantic-models:knowledgeGraph.toolbar.arrowLimitTitle')}
+        >
+          <Merge className="h-4 w-4" />
+          <span>{t('semantic-models:knowledgeGraph.toolbar.arrowLimit')}</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-64 p-3" align="start">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-sm font-medium">{t('semantic-models:knowledgeGraph.toolbar.arrowLimitTitle')}</span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground tabular-nums w-6 text-right">{maxRelationshipArrows}</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={() => setMaxRelationshipArrows(DEFAULT_GRAPH_OPTIONS.graphMaxRelationshipArrows)}
+            >
+              {t('common:actions.reset')}
+            </Button>
+          </div>
+        </div>
+        <Slider
+          value={[maxRelationshipArrows]}
+          onValueChange={(v) => setMaxRelationshipArrows(v[0])}
+          min={MIN_RELATIONSHIP_ARROWS}
+          max={MAX_RELATIONSHIP_ARROWS}
+          step={1}
+          aria-label={t('semantic-models:knowledgeGraph.toolbar.arrowLimitTitle')}
+        />
+        <p className="text-[10px] text-muted-foreground mt-2">
+          {t('semantic-models:knowledgeGraph.toolbar.arrowLimitHint')}
+        </p>
+      </PopoverContent>
+    </Popover>
+  );
+
   // Transform concepts to Cytoscape elements
-  const graphData = useMemo((): GraphData => {
-    // Include classes, concepts, and properties (matching the tree view)
-    const visibleConcepts = concepts.filter(
-      (c) => c.concept_type === 'class' || c.concept_type === 'concept' || c.concept_type === 'property'
-    );
-
-    // Build concept map for fast lookups
-    const conceptMap = new Map(visibleConcepts.map(c => [c.iri, c]));
-
-    // Identify root nodes: no parents, OR all parents are outside the visible set
-    const rootNodes = visibleConcepts.filter((c) => {
-      if (!c.parent_concepts || c.parent_concepts.length === 0) return true;
-      return c.parent_concepts.every(parentIri => !conceptMap.has(parentIri));
-    });
-
-    // Generate colors for each root
-    const rootColors = new Map<string, string>();
-    rootNodes.forEach((root, index) => {
-      rootColors.set(root.iri, DOMAIN_COLORS[index % DOMAIN_COLORS.length]);
-    });
-
-    const nodeToRoot = new Map<string, string>();
-
-    const findRoot = (iri: string, visited = new Set<string>()): string | null => {
-      if (visited.has(iri)) return null;
-      visited.add(iri);
-      
-      const concept = conceptMap.get(iri);
-      if (!concept) return null;
-      
-      if (!concept.parent_concepts || concept.parent_concepts.length === 0) {
-        return iri;
-      }
-
-      // All parents external → this is a root in the visible set
-      if (concept.parent_concepts.every(p => !conceptMap.has(p))) {
-        return iri;
-      }
-      
-      for (const parentIri of concept.parent_concepts) {
-        const root = findRoot(parentIri, visited);
-        if (root) return root;
-      }
-      
-      return null;
-    };
-
-    visibleConcepts.forEach(concept => {
-      const root = findRoot(concept.iri);
-      if (root) {
-        nodeToRoot.set(concept.iri, root);
-      }
-    });
-
-    // Get all descendants of a root (including the root itself)
-    const getRootDescendants = (rootIri: string): Set<string> => {
-      const descendants = new Set<string>([rootIri]);
-      const queue = [rootIri];
-      
-      while (queue.length > 0) {
-        const currentIri = queue.shift()!;
-        const concept = conceptMap.get(currentIri);
-        
-        if (concept?.child_concepts) {
-          concept.child_concepts.forEach(childIri => {
-            if (!descendants.has(childIri) && conceptMap.has(childIri)) {
-              descendants.add(childIri);
-              queue.push(childIri);
-            }
-          });
-        }
-      }
-      
-      return descendants;
-    };
-
-    // Filter nodes based on hidden roots
-    const visibleNodeIris = new Set<string>();
-    rootNodes.forEach(root => {
-      if (!hiddenRoots.has(root.iri)) {
-        const descendants = getRootDescendants(root.iri);
-        descendants.forEach(iri => visibleNodeIris.add(iri));
-      }
-    });
-
-    const filteredConcepts = visibleConcepts.filter(c => visibleNodeIris.has(c.iri));
-
-    // Build elements array
-    const elements: ElementDefinition[] = [];
-
-    // Add domain compound nodes (parents) if enabled
-    if (showDomainBoxes) {
-      rootNodes.forEach(root => {
-        if (!hiddenRoots.has(root.iri)) {
-          elements.push({
-            data: {
-              id: `domain_${root.iri}`,
-              label: resolveLabel(root, selectedLanguage),
-              type: 'domain',
-              color: rootColors.get(root.iri),
-            },
-            classes: 'domain-node',
-          });
-        }
-      });
-    }
-
-    // Add concept nodes
-    filteredConcepts.forEach(concept => {
-      const rootIri = nodeToRoot.get(concept.iri) || concept.iri;
-      const color = rootColors.get(rootIri) || '#64748b';
-      
-      const isProperty = concept.concept_type === 'property';
-      const nodeData: ElementDefinition = {
-        data: {
-          id: concept.iri,
-          label: resolveLabel(concept, selectedLanguage),
-          type: 'concept',
-          conceptType: concept.concept_type,
-          color: color,
-          conceptData: concept,
-          sourceContext: concept.source_context,
-          childCount: concept.child_concepts?.length || 0,
-          parentCount: concept.parent_concepts?.length || 0,
-        },
-        classes: isProperty ? 'concept-node property-node' : 'concept-node',
-      };
-
-      // Add parent reference for compound nodes
-      if (showDomainBoxes && !hiddenRoots.has(rootIri)) {
-        nodeData.data.parent = `domain_${rootIri}`;
-      }
-
-      elements.push(nodeData);
-    });
-
-    // Add edges for parent-child relationships
-    filteredConcepts.forEach(concept => {
-      concept.child_concepts.forEach(childIri => {
-        const childExists = filteredConcepts.some(c => c.iri === childIri);
-        if (childExists) {
-          elements.push({
-            data: {
-              id: `edge_${concept.iri}_${childIri}`,
-              source: concept.iri,
-              target: childIri,
-              // Generic hierarchy relation; future: derive from RDF predicate when typed edges land.
-              label: 'subClassOf',
-            },
-            classes: 'hierarchy-edge',
-          });
-        }
-      });
-    });
-
-    return { elements, rootNodes, rootColors, getRootDescendants };
-  }, [concepts, hiddenRoots, showDomainBoxes, selectedLanguage]);
+  const graphData = useMemo(
+    () =>
+      buildGraphData({
+        concepts,
+        relationships,
+        hiddenRoots,
+        showDomainBoxes,
+        showRelationships,
+        maxRelationshipArrows,
+        labelOf: (c) => resolveLabel(c, selectedLanguage),
+      }),
+    [concepts, relationships, hiddenRoots, showDomainBoxes, showRelationships, maxRelationshipArrows, selectedLanguage],
+  );
 
   // Create stylesheet based on dark mode
   // Cytoscape stylesheet - using any[] due to complex type definitions
@@ -480,6 +394,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     const textColor = isDarkMode ? '#f1f5f9' : '#1f2937';
     const textOutlineColor = isDarkMode ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)';
     const edgeColor = isDarkMode ? '#71717a' : '#64748b';
+    const relationshipColor = isDarkMode ? '#818cf8' : '#6366f1';
     const domainBgOpacity = isDarkMode ? 0.15 : 0.12;
     
     return [
@@ -560,6 +475,13 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
           'height': nodeSize * 1.5,
         },
       },
+      // A relationship between too many classes to draw as separate arrows
+      {
+        selector: '.relationship-node',
+        style: {
+          'background-color': relationshipColor,
+        },
+      },
       // Domain compound nodes (no label to avoid redundancy with contained nodes)
       {
         selector: '.domain-node',
@@ -593,6 +515,26 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
           'text-outline-color': textOutlineColor,
           'text-rotation': 'autorotate',
           'text-background-opacity': 0,
+        },
+      },
+      // Relationships (object properties) between classes
+      {
+        selector: '.relationship-edge',
+        style: {
+          'line-color': relationshipColor,
+          'target-arrow-color': relationshipColor,
+          'target-arrow-shape': 'vee',
+          'opacity': 0.8,
+        },
+      },
+      // Property node to the class it describes
+      {
+        selector: '.attribute-edge',
+        style: {
+          'width': 1,
+          'line-style': 'dotted',
+          'target-arrow-shape': 'none',
+          'opacity': 0.5,
         },
       },
       // Edge hover
@@ -689,6 +631,14 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
       const nodeData = evt.target.data();
       if (nodeData.conceptData) {
         onNodeClick(nodeData.conceptData);
+      }
+    });
+
+    // Relationship click opens the property, like a node click
+    cy.on('tap', 'edge.relationship-edge', (evt) => {
+      const edgeData = evt.target.data();
+      if (edgeData.conceptData) {
+        onNodeClick(edgeData.conceptData);
       }
     });
 
@@ -843,6 +793,20 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
             <Workflow className="h-4 w-4" />
             <span>{t('semantic-models:knowledgeGraph.toolbar.edgeLabels')}</span>
           </Button>
+
+          <Button
+            variant={showRelationships ? "secondary" : "ghost"}
+            size="sm"
+            className="h-8 gap-1.5"
+            onClick={() => setShowRelationships(prev => !prev)}
+            aria-pressed={showRelationships}
+            title={relationshipsTitle}
+          >
+            <Waypoints className="h-4 w-4" />
+            <span>{t('semantic-models:knowledgeGraph.toolbar.relationships')}</span>
+          </Button>
+
+          {arrowLimitControl}
 
           <Popover>
             <PopoverTrigger asChild>
@@ -1019,6 +983,18 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
                   <Workflow className="h-4 w-4" />
                   <span>{t('semantic-models:knowledgeGraph.toolbar.edgeLabels')}</span>
                 </Button>
+                <Button
+                  variant={showRelationships ? "secondary" : "ghost"}
+                  size="sm"
+                  className="h-8 gap-1.5"
+                  onClick={() => setShowRelationships(prev => !prev)}
+                  aria-pressed={showRelationships}
+                  title={relationshipsTitle}
+                >
+                  <Waypoints className="h-4 w-4" />
+                  <span>{t('semantic-models:knowledgeGraph.toolbar.relationships')}</span>
+                </Button>
+                {arrowLimitControl}
                 <Popover>
                   <PopoverTrigger asChild>
                     <Button variant="ghost" size="sm" className="h-8 gap-1.5" title={t('semantic-models:knowledgeGraph.toolbar.nodeSize')}>

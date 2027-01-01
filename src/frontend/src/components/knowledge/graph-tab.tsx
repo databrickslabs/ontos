@@ -9,6 +9,7 @@ interface GraphTabProps {
   onNodeClick: (concept: OntologyConcept) => void;
   showRootBadges?: boolean;
   selectedLanguage?: string;
+  relationships?: OntologyConcept[];
 }
 
 export const GraphTab: React.FC<GraphTabProps> = ({
@@ -18,6 +19,7 @@ export const GraphTab: React.FC<GraphTabProps> = ({
   onNodeClick,
   showRootBadges = true,
   selectedLanguage = 'en',
+  relationships,
 }) => {
   return (
     <div className="h-[800px] flex flex-col">
@@ -30,6 +32,7 @@ export const GraphTab: React.FC<GraphTabProps> = ({
           onNodeClick={onNodeClick}
           showRootBadges={showRootBadges}
           selectedLanguage={selectedLanguage}
+          relationships={relationships}
         />
       </div>
     </div>

@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
+from src.common.asset_access import readable_asset_id_set
 from src.common.authorization import PermissionChecker
 from src.common.dependencies import (
     AuditCurrentUserDep,
@@ -77,7 +78,12 @@ def export_assets(
     asset_status: Optional[str] = Query(None, alias="status"),
     manager: AssetBulkManager = Depends(get_bulk_manager),
 ):
-    """Export filtered assets as CSV or XLSX file download. When `ids` is provided, only those assets are exported."""
+    """Export filtered assets as CSV or XLSX file download. When `ids` is provided, only those assets are exported.
+
+    Only the assets the caller may read (#2252): every asset with ``assets``
+    READ_WRITE, otherwise those linked to a data product the caller can access,
+    the rule of the asset list (``asset_access.readable_asset_id_set``).
+    """
     success = False
     asset_ids = None
     if ids:
@@ -87,11 +93,13 @@ def export_assets(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid asset ID format in 'ids' parameter")
     details = {"params": {"format": fmt, "ids_count": len(asset_ids) if asset_ids else None, "asset_type_id": str(asset_type_id) if asset_type_id else None}}
     try:
+        readable_ids = readable_asset_id_set(request, db, current_user, get_assets_manager(request))
         file_bytes, filename, content_type = manager.export_assets(
             db, fmt=fmt,
             asset_ids=asset_ids,
             asset_type_id=asset_type_id, platform=platform,
             domain_id=domain_id, status=asset_status,
+            readable_ids=readable_ids,
         )
         success = True
         return Response(

@@ -11,6 +11,8 @@ Each test is self-contained with its own cleanup.
 import uuid
 import pytest
 
+from helpers.test_data import VALID_PRODUCT_RULE
+
 E2E_PREFIX = "cuj-feat-"
 
 
@@ -110,7 +112,7 @@ class TestCUJFeatureCoverage:
             "id": str(uuid.uuid4()),
             "name": f"{E2E_PREFIX}policy-{_uid()}",
             "description": "FEAT-010 test policy",
-            "rule": "ALL data_products MUST HAVE status",
+            "rule": VALID_PRODUCT_RULE,
             "severity": "low",
             "category": "e2e-feat",
             "is_active": False,
@@ -120,7 +122,7 @@ class TestCUJFeatureCoverage:
             pid = resp.json().get("id")
             if pid:
                 admin_api.delete(url(f"/api/compliance/policies/{pid}"))
-        assert resp.status_code in (200, 201, 422), (
+        assert resp.status_code in (200, 201), (
             f"FEAT-010: create compliance policy: {resp.status_code} {resp.text[:300]}"
         )
 

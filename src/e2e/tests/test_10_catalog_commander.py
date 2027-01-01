@@ -2,6 +2,29 @@
 import pytest
 
 
+def _coded_detail(resp):
+    """The ``detail`` object of a coded error answer, or {}."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return detail if isinstance(detail, dict) else {}
+
+
+def _is_missing_unity_catalog_scope(resp):
+    """The coded 403 of #1850: the user token lacks the unity-catalog scope.
+
+    The answer lists the missing scopes when the SDK error names them; another
+    missing scope is not this known issue.
+    """
+    detail = _coded_detail(resp)
+    if resp.status_code != 403 or detail.get("code") != "missing_user_scope":
+        return False
+    scopes = (detail.get("params") or {}).get("scopes") or []
+    return not scopes or "unity-catalog" in scopes
+
+
 def _find_catalog_and_schema(api, url):
     """Return (catalog_name, schema_name) or call pytest.skip."""
     resp = api.get(url("/api/catalogs"))
@@ -105,6 +128,11 @@ class TestCatalogCommander:
         catalog_name, schema_name = _find_catalog_and_schema(api, url)
 
         resp = api.get(url(f"/api/catalogs/{catalog_name}/schemas/{schema_name}/functions"))
+        if _is_missing_unity_catalog_scope(resp):
+            # Known issue in 1.2.0 (#1850): a Databricks App can't request the
+            # unity-catalog user scope (#2273), so listing functions answers this
+            # coded 403 there. Locally and with the scope it lists them.
+            pytest.xfail("#1850: the app's user token lacks the unity-catalog scope (missing_user_scope)")
         assert resp.status_code == 200
         assert isinstance(resp.json(), list)
 

@@ -251,12 +251,19 @@ def mutate_data_contract(original: Dict[str, Any]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Compliance Policies
 # ---------------------------------------------------------------------------
+# Valid Compliance DSL rules for the e2e policies (MATCH ... ASSERT ...).
+VALID_CONTRACT_RULE = "MATCH (c:data_contract) ASSERT c.status != ''"
+VALID_PRODUCT_RULE = "MATCH (p:data_product) ASSERT p.status != ''"
+
+
 def make_compliance_policy(**overrides) -> Dict[str, Any]:
     defaults = {
         "id": str(uuid.uuid4()),
         "name": f"{E2E_PREFIX}policy-{_uid()}",
         "description": "E2E compliance policy",
-        "rule": 'ALL data_contracts MUST HAVE status',
+        # A valid Compliance DSL rule: strict parsing on save (#1218) refuses
+        # input it can't parse, such as the old 'ALL data_contracts MUST HAVE status'.
+        "rule": VALID_CONTRACT_RULE,
         "compliance": 0.0,
         "severity": "medium",
         "category": "e2e-testing",
